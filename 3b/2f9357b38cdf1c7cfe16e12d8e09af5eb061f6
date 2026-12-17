@@ -1,0 +1,19 @@
+web/src/App.vue
+  s_44f912ce848a3c::t_8514b8f93dd4d1 1-394
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3b2f9357b38cdf1c7cfe16e12d8e09af5eb061f6",
+  "prompts": {},
+  "sessions": {
+    "s_44f912ce848a3c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d061285c-5403-4e55-884d-b59ae502a800",
+        "model": "glm-5.3"
+      },
+      "human_author": "jiyueji <jiyueji@users.noreply.github.com>"
+    }
+  }
+}
