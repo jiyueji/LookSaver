@@ -1,0 +1,77 @@
+收藏宝库 LookSaver · 快速开始
+==============================
+
+一个自托管的书影音聚合工具：把书源、影视源、音乐源、网盘分享、公开频道和盘搜
+放进同一个搜索框，搜到就能在线读、在线看、在线听，也能导出、下载或转存到自己的网盘。
+
+仓库只带引擎，不带任何书源、站点、频道或分享链接，所有来源都需要你自己配置。
+
+
+一、Windows（下载 zip 的包）
+----------------------------
+1. 解压到有写入权限的目录，例如 D:\LookSaver。
+   注意：start-windows.bat、looksaver.exe、QUICKSTART.txt 要放在同一层，
+   不要只把 exe 单独拖出来。
+2. 双击 start-windows.bat（或直接双击 looksaver.exe）。
+3. 浏览器会自动打开 http://127.0.0.1:8080；没弹出就手动访问。
+4. 首次打开按提示设置管理员账号和密码，设置完自动登录。
+5. 黑色窗口就是服务本身，使用期间不要关；关掉窗口即停止。
+
+数据都在 exe 旁边的 data 文件夹（数据库 + 密钥），备份就复制整个 data 目录。
+想换端口：在命令行执行  set LOOKSAVER_ADDR=:9000  后再启动。
+想让局域网访问：set LOOKSAVER_ADDR=0.0.0.0:8080，并放行防火墙。
+
+
+二、Linux / macOS（下载 tar.gz 的包）
+------------------------------------
+1. 解压：tar -xzf looksaver-linux-amd64.tar.gz
+2. 进入目录：cd looksaver-linux-amd64
+3. 赋权并启动：chmod +x looksaver start.sh && ./start.sh
+4. 浏览器打开 http://127.0.0.1:8080，按提示设置管理员。
+
+ARM 设备（群晖、树莓派、Oracle 小机）请下 linux-arm64 包。
+macOS 首次运行被 Gatekeeper 拦截时，在「系统设置 → 隐私与安全性」点「仍要打开」，
+或执行：xattr -dr com.apple.quarantine ./looksaver
+
+
+三、Docker（推荐给 NAS / 服务器）
+--------------------------------
+方式 A：用仓库里的 compose 文件
+1. 把 docker-compose.yml 和 .env.example 放到一个空目录。
+2. cp .env.example .env（可以不填，密钥会自动生成）。
+3. docker compose up -d
+4. 浏览器打开 http://<这台机器的IP>:8080。
+
+方式 B：本地构建
+docker build -t looksaver:local .
+docker run -d --name looksaver -p 8080:8080 -v looksaver-data:/data looksaver:local
+
+数据在命名卷 looksaver-data 里。容器以非 root 用户运行，挂宿主目录前先确认可写。
+
+
+四、启动之后做什么
+------------------
+1. 创建管理员：首次访问会进入初始化页；也可用 LOOKSAVER_ADMIN_PASSWORD 预设。
+2. 导入书源：来源 → 书源，选择 JSON 文件 / 远程地址 / 粘贴 JSON。
+   导入后点「开始体检」，只保留能真正搜出书的源。
+3. 配置影音源：来源 → 影视源 / 音乐源。
+   - 苹果 CMS：填采集接口地址
+   - Jellyfin / Emby：填服务地址 + API Key
+   - Subsonic（Navidrome 等）：填地址 + 账号密码
+   - 音乐：直接填 https://music.163.com 可搜可试听；推荐源里可填 Cookie 或扫码登录
+   接本机 / 局域网服务时设置 LOOKSAVER_ALLOW_PRIVATE_SOURCES=1。
+4. 绑定网盘（可选）：网盘 → 绑定新账号，选类型，粘贴浏览器里的整行 Cookie。
+   没绑网盘也能用：转存弹窗会列出链接和提取码，可复制自行保存。
+5. 频道源（可选）：频道源 → 新增，填公开频道名并选择分类。
+   国内网络通常要设置 LOOKSAVER_TG_PROXY=http://127.0.0.1:7897。
+6. 盘搜（可选）：来源 → 盘搜，打开开关。
+7. 回到搜索页，输入书名、片名或歌名开始使用。
+
+
+五、常见问题
+------------
+页面打不开：确认黑窗口 / 容器还在跑，8080 没被占用。
+频道连不上 t.me：配置 LOOKSAVER_TG_PROXY 指向可用代理后重试。
+转存提示 Cookie 失效：重新登录网盘网页版，复制新的整行 Cookie。
+忘记管理员密码：执行 looksaver user passwd <用户名> 重置，不需要启动服务。
+更多说明、截图和配置项见仓库 README.md。

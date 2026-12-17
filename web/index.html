@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>收藏宝库 · LookSaver</title>
+    <!-- 装成桌面/手机应用：断网也能打开壳，书和进度都在服务端 -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <!-- iOS 加主屏只认 PNG，且不吃 manifest 里的 icons，得单独指一张 -->
+    <link rel="apple-touch-icon" sizes="192x192" href="/icon-192.png" />
+    <meta name="theme-color" content="#f7f4ef" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="收藏宝库" />
+    <!-- 先把配色定下来再渲染，避免深色用户看到一帧白闪 -->
+    <script src="/theme-init.js"></script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="LookSaver">
+  <title>LookSaver</title>
+  <rect width="512" height="512" rx="112" fill="#2f6b5f"/>
+  <!-- 一只眼睛＝看（Look）；中间的丝带书签＝收（Saver）。两个形状叠成一个标记。 -->
+  <path d="M256 142c-60 0-118 36-176 114 58 78 116 114 176 114s118-36 176-114c-58-78-116-114-176-114z" fill="#f7f4ef"/>
+  <path d="M228 176h56v168l-28-30-28 30z" fill="#c9a227"/>
+</svg>

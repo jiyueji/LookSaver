@@ -1,0 +1,44 @@
+# LookSaver
+#
+# 最省事的用法：把这份文件放到任意目录，执行 docker compose up -d，
+# 然后打开 http://<这台机器的IP或localhost>:8081 初始化管理员即可。
+#
+# 第一次运行建议先 `cp .env.example .env` 并填上管理员账号密码；
+# LOOKSAVER_SECRET 可以留空，程序会在数据目录自动生成并持久化。
+
+services:
+  looksaver:
+    # 这个项目还没往镜像仓库发布，所以默认从本地源码构建。
+    # 哪天推到自己的仓库（如 ghcr.io/你的用户名/looksaver），把 build 三行删掉、改 image 即可。
+    build:
+      context: .
+      args:
+        VERSION: dev
+    image: looksaver:local
+    container_name: looksaver
+    restart: unless-stopped
+    ports:
+      # 宿主机默认 8081：和旧项目（8080）错开，两个服务可以同时跑
+      - '${LOOKSAVER_PORT:-8081}:8080'
+    environment:
+      LOOKSAVER_ADDR: ':8080'
+      LOOKSAVER_DB: '/data/looksaver.db'
+      # 留空即可：程序会生成 /data/.secret 并复用，重启不会让登录态失效
+      LOOKSAVER_SECRET: '${LOOKSAVER_SECRET:-}'
+      LOOKSAVER_ALLOW_REGISTER: '${LOOKSAVER_ALLOW_REGISTER:-false}'
+      LOOKSAVER_LOG_LEVEL: '${LOOKSAVER_LOG_LEVEL:-info}'
+      # 可选：首次启动自动建管理员。不填就去网页上初始化
+      LOOKSAVER_ADMIN_USER: '${LOOKSAVER_ADMIN_USER:-admin}'
+      LOOKSAVER_ADMIN_PASSWORD: '${LOOKSAVER_ADMIN_PASSWORD:-}'
+      TZ: '${TZ:-Asia/Shanghai}'
+    volumes:
+      # 数据卷里放数据库、密钥、封面缓存。用 named volume 是因为它会继承镜像内 /data
+      # 的属主（非 root 的 65532）；直接 bind ./data 在 Linux 上会被 Docker 建成 root:root，
+      # 容器里的非 root 用户写不进去。
+      - looksaver-data:/data
+      # 想直接看到数据库文件，就把上面一行换成下面这行，并且先执行：
+      #   mkdir -p data && sudo chown -R 65532:65532 data
+      # - ./data:/data
+
+volumes:
+  looksaver-data:

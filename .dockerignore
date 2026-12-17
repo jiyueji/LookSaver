@@ -1,0 +1,9 @@
+data
+bin
+node_modules
+web/node_modules
+ui
+.git
+.github
+testdata
+*.md

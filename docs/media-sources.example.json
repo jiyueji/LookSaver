@@ -1,0 +1,39 @@
+{
+  "sources": [
+    {
+      "name": "我的媒体库",
+      "type": "jellyfin",
+      "base": "http://192.168.1.10:8096",
+      "token": "<在你的 Jellyfin 控制台新建 API 密钥后填这里>",
+      "enabled": false
+    },
+    {
+      "name": "我的歌库",
+      "type": "subsonic",
+      "base": "http://192.168.1.10:4533",
+      "user": "<用户名>",
+      "password": "<密码>",
+      "level": "320",
+      "enabled": false
+    },
+    {
+      "name": "站内分享库",
+      "type": "shares",
+      "enabled": true
+    },
+    {
+      "name": "某个采集站（请自行确认合规性）",
+      "type": "cms",
+      "base": "https://example.com",
+      "referer": "",
+      "enabled": false
+    },
+    {
+      "name": "音乐接口（自建，可选）",
+      "type": "music",
+      "base": "http://127.0.0.1:3000",
+      "level": "exhigh",
+      "enabled": false
+    }
+  ]
+}

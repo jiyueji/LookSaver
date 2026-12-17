@@ -1,0 +1,115 @@
+@import './tokens.css';
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: var(--fz-body);
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button {
+  font-family: inherit;
+}
+
+input {
+  font-family: inherit;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+.muted {
+  color: var(--ink-3);
+}
+
+/* 焦点可见性：不用 outline:none */
+:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
+  }
+}
+
+/*
+ * 深色下的彩色小标签。
+ *
+ * 搜索 / 详情 / 影库里的「影视」「音乐」「夸克」「来自 @频道」这些胶囊原本写死了
+ * 浅色底（#eef4fb / #f4f1fb …），深色模式下会变成一片刺眼的白块。
+ * 这里按语义把同一批类名统一压暗，比逐个组件改字面量省事，也不会漏。
+ */
+:root[data-theme='dark'] .badge.b-video {
+  color: #9ec3ea;
+  background: #1b2733;
+}
+
+:root[data-theme='dark'] .badge.b-music {
+  color: #d6a683;
+  background: #2b221b;
+}
+
+:root[data-theme='dark'] .tag.drive {
+  color: #a8c3e0;
+  background: #1a222c;
+}
+
+:root[data-theme='dark'] .tag.down {
+  color: #e0a184;
+  background: #2b211c;
+}
+
+:root[data-theme='dark'] .tag.src {
+  color: #b7a9dd;
+  background: #241f33;
+}
+
+:root[data-theme='dark'] .tag.off {
+  background: transparent;
+}
+
+:root[data-theme='dark'] .score {
+  color: #d8bb63;
+}
+
+:root[data-theme='dark'] .r-kind.video {
+  color: #9ec3ea;
+  background: #1b2733;
+}
+
+:root[data-theme='dark'] .r-kind.music {
+  color: #d6a683;
+  background: #2b221b;
+}
+
+:root[data-theme='dark'] .r-kind.mixed {
+  color: #b9b4d0;
+  background: #24222c;
+}
+
+/* 打包漏掉的那几集：浅色是淡红底，深色下换成暗红 */
+:root[data-theme='dark'] .missing {
+  color: #e5a49c;
+  background: #2b1c1b;
+}

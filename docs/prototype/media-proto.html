@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>收藏宝库 · 书影音原型</title>
+<style>
+:root{--bg:#f4f2ec;--ink:#1d2723;--green:#1f5f52;--green2:#2f7a68;--line:#e3ded3;--muted:#7b847e;--card:#fff;--soft:#efede5}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--ink);font-family:"Segoe UI","Microsoft YaHei",-apple-system,sans-serif;font-size:14px;-webkit-font-smoothing:antialiased}
+.serif{font-family:"Source Han Serif SC","Noto Serif SC","Songti SC",serif}
+.screen{display:none}
+.screen.show{display:block}
+.wrap{max-width:1180px;margin:0 auto;padding:0 28px 64px}
+/* nav */
+.nav{position:sticky;top:0;z-index:9;background:rgba(244,242,236,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+.nav-in{max-width:1180px;margin:0 auto;padding:0 28px;height:60px;display:flex;align-items:center;gap:26px}
+.brand{display:flex;align-items:center;gap:9px}
+.logo{width:26px;height:26px;border-radius:6px;background:var(--green);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700}
+.brand b{font-size:17px;letter-spacing:.5px}
+.brand .sub{color:var(--muted);font-size:12px;margin-left:2px}
+.menu{display:flex;gap:22px;font-size:14px}
+.menu a{color:#3d463f;text-decoration:none;padding:4px 0;border-bottom:2px solid transparent}
+.menu a.on{color:var(--green);border-color:var(--green);font-weight:600}
+.nav-right{margin-left:auto;display:flex;gap:10px;align-items:center}
+.pill{font-size:11px;color:var(--green);border:1px solid #cfded8;background:#eef4f1;padding:3px 9px;border-radius:20px}
+.ghost{border:1px solid var(--line);background:#fff;color:#3d463f;padding:6px 14px;border-radius:8px;font-size:13px}
+/* hero */
+.date{color:var(--muted);font-size:13px;margin-top:12px}
+.eyebrow{color:var(--muted);font-size:13px;letter-spacing:2px;margin-top:44px}
+h1.title{font-size:46px;line-height:1.22;font-weight:700;margin-top:14px;letter-spacing:1px}
+.searchbar{display:flex;gap:12px;margin-top:28px}
+.searchbar input{flex:1;height:54px;border:1px solid var(--line);background:#fff;border-radius:4px;padding:0 18px;font-size:17px;color:var(--ink);outline:none}
+.searchbar button{width:96px;height:54px;border:0;border-radius:4px;background:var(--green);color:#fff;font-size:16px;cursor:pointer}
+.chips{display:flex;align-items:center;gap:9px;margin-top:16px;flex-wrap:wrap;color:var(--muted);font-size:13px}
+.chip{background:#fff;border:1px solid var(--line);border-radius:20px;padding:5px 13px;color:#4b544d;font-size:13px}
+.chip-x{background:#ece9e0;border:0}
+.link{color:var(--muted);font-size:12px;text-decoration:underline;text-decoration-color:#c9c4b8}
+/* tabs */
+.tabs{display:flex;gap:26px;margin-top:34px;border-bottom:1px solid var(--line);padding-bottom:0}
+.tab{padding:9px 0 11px;color:#6d776f;font-size:14px;border-bottom:2px solid transparent;display:flex;gap:6px;align-items:center}
+.tab b{color:#46514a;font-weight:600}
+.tab.on{color:var(--green);border-color:var(--green)}
+.tab.on b{color:var(--green)}
+/* filters */
+.filters{display:flex;gap:10px;align-items:center;margin-top:14px;flex-wrap:wrap;color:var(--muted);font-size:12px}
+.fchip{border:1px solid var(--line);background:#fff;border-radius:6px;padding:5px 11px;color:#4b544d;display:flex;gap:6px;align-items:center}
+.fchip b{font-weight:600}
+.fgroup{display:flex;gap:6px;align-items:center;margin-right:6px}
+.stat{color:var(--muted);font-size:13px;margin-top:18px}
+.stat b{color:#3c4640}
+/* result cards */
+.list{margin-top:16px;display:flex;flex-direction:column;gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px;display:flex;gap:16px}
+.cover{width:84px;height:118px;border-radius:5px;background:linear-gradient(150deg,#37544c,#8fa79d);flex:none;display:flex;align-items:center;justify-content:center;color:#fff;font-size:12px;letter-spacing:1px;text-align:center;line-height:1.5;overflow:hidden}
+.cover.music{background:linear-gradient(150deg,#6c4c3f,#c69a86)}
+.cover.tv{background:linear-gradient(150deg,#3d4560,#8b93ad)}
+.body{flex:1;min-width:0}
+.rtitle{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.rtitle b{font-size:17px;font-weight:700}
+.badge{font-size:11px;padding:2px 7px;border-radius:4px;background:#eef4f1;color:var(--green);border:1px solid #d5e3dd}
+.badge.gray{background:#f0efe9;color:#6f7873;border-color:#e0ddd3}
+.badge.warn{background:#fbf1e4;color:#8a5a1c;border-color:#efdcc4}
+.meta{color:var(--muted);font-size:12.5px;margin-top:7px;line-height:1.7}
+.desc{color:#5a635c;font-size:13px;margin-top:8px;line-height:1.65}
+.tagrow{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.acts{width:104px;flex:none;display:flex;flex-direction:column;gap:7px}
+.btn{height:32px;border-radius:4px;font-size:13px;border:1px solid var(--line);background:#fbfaf7;color:#4b544d;cursor:pointer}
+.btn.primary{background:var(--green);border-color:var(--green);color:#fff}
+.btn.soft{background:#ece9e0;border-color:#e4e0d4;color:#7a835c}
+.btn.dis{color:#a8ada8;background:#f5f4ef;border-color:#e9e6dd}
+/* detail */
+.detail{display:flex;gap:30px;margin-top:36px}
+.poster{width:264px;height:372px;border-radius:8px;background:linear-gradient(160deg,#22303a,#5d7a74 60%,#c9b28c);flex:none;position:relative;overflow:hidden}
+.poster .cap{position:absolute;left:0;right:0;bottom:0;padding:14px;color:#fff;font-size:12px;background:linear-gradient(transparent,rgba(0,0,0,.55))}
+.dright{flex:1;min-width:0}
+.dright h2{font-size:38px;font-weight:700;letter-spacing:.5px}
+.dmeta{display:flex;gap:10px;align-items:center;margin-top:12px;color:var(--muted);font-size:13px;flex-wrap:wrap}
+.score{color:#b4741f;font-size:22px;font-weight:700}
+.dbtns{display:flex;gap:10px;margin-top:22px}
+.dbtn{height:40px;padding:0 22px;border-radius:5px;border:1px solid var(--line);background:#fff;font-size:14px;color:#3f4a43;cursor:pointer}
+.dbtn.p{background:var(--green);border-color:var(--green);color:#fff}
+.sect{margin-top:32px}
+.sect h3{font-size:15px;font-weight:700;color:#2c3731;display:flex;align-items:center;gap:8px}
+.sect h3 .line{flex:1;height:1px;background:var(--line)}
+.srow{display:flex;align-items:center;gap:14px;padding:13px 14px;background:#fff;border:1px solid var(--line);border-radius:6px;margin-top:9px}
+.srow .idx{width:26px;height:26px;border-radius:50%;background:#eef4f1;color:var(--green);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;flex:none}
+.srow .name{font-weight:600;font-size:14px}
+.srow .sm{color:var(--muted);font-size:12px;margin-top:3px}
+.srow .grow{flex:1}
+.eps{display:grid;grid-template-columns:repeat(8,1fr);gap:9px;margin-top:12px}
+.ep{height:38px;border:1px solid var(--line);background:#fff;border-radius:5px;display:flex;align-items:center;justify-content:center;font-size:13px;color:#4a544d}
+.ep.on{background:var(--green);border-color:var(--green);color:#fff}
+/* player */
+.player{background:#0d1110;border-radius:8px;overflow:hidden;margin-top:30px}
+.stage{position:relative;width:100%;aspect-ratio:16/9;background:radial-gradient(circle at 50% 45%,#1b2421,#0a0d0c 70%);display:flex;align-items:center;justify-content:center}
+.playbtn{width:74px;height:74px;border-radius:50%;border:1px solid rgba(255,255,255,.32);background:rgba(255,255,255,.12);display:flex;align-items:center;justify-content:center;color:#fff;font-size:26px}
+.pctrl{position:absolute;left:0;right:0;bottom:0;padding:14px 18px;background:linear-gradient(transparent,rgba(0,0,0,.72));color:#dfe5e2}
+.pbar{height:3px;background:rgba(255,255,255,.22);border-radius:2px;position:relative}
+.pbar i{position:absolute;left:0;top:0;bottom:0;width:38%;background:#62a892;border-radius:2px}
+.pbtnrow{display:flex;align-items:center;gap:16px;margin-top:11px;font-size:12px}
+.pbtnrow .r{margin-left:auto;display:flex;gap:8px}
+.tiny{border:1px solid rgba(255,255,255,.24);border-radius:4px;padding:3px 9px;color:#cfd8d3;font-size:11px}
+.plside{display:flex;gap:22px;margin-top:20px}
+.plmain{flex:1;min-width:0}
+.pllist{width:312px;flex:none;background:#fff;border:1px solid var(--line);border-radius:7px;padding:12px}
+.pllist .hd{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);margin-bottom:10px}
+.epgrid{display:grid;grid-template-columns:repeat(5,1fr);gap:7px}
+.epgrid span{height:34px;border:1px solid var(--line);border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:12px;color:#4a544d}
+.epgrid span.on{background:var(--green);border-color:var(--green);color:#fff}
+.pltitle{display:flex;align-items:center;gap:12px;margin-top:18px}
+.pltitle b{font-size:22px}
+/* music */
+.mhero{display:flex;gap:26px;margin-top:36px;align-items:flex-start}
+.album{width:230px;height:230px;border-radius:8px;background:linear-gradient(150deg,#5b3f36,#b98d74 55%,#e6cdb8);flex:none;display:flex;align-items:center;justify-content:center;color:#fff;font-size:12px}
+.minfo{flex:1;min-width:0;padding-top:6px}
+.minfo .k{color:var(--muted);font-size:12px;letter-spacing:2px}
+.minfo h2{font-size:34px;margin-top:10px}
+.minfo .by{color:#5c665e;font-size:14px;margin-top:12px}
+.mtags{display:flex;gap:8px;margin-top:16px;flex-wrap:wrap}
+.mbtnrow{display:flex;gap:10px;margin-top:24px}
+.tracks{margin-top:26px;background:#fff;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.tr{display:flex;align-items:center;gap:14px;padding:12px 18px;border-bottom:1px solid #f0ede5}
+.tr:last-child{border-bottom:0}
+.tr .n{width:26px;color:var(--muted);font-size:12px}
+.tr .t{flex:1;font-size:14px}
+.tr .d{color:var(--muted);font-size:12px}
+.tr .src{font-size:11px;color:var(--green);background:#eef4f1;border:1px solid #d7e4de;border-radius:4px;padding:2px 7px}
+.tr.on{background:#f4f7f4}
+.playbar{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);padding:12px 0;z-index:20}
+.pbin{max-width:1180px;margin:0 auto;padding:0 28px;display:flex;align-items:center;gap:18px}
+.pbcover{width:38px;height:38px;border-radius:5px;background:linear-gradient(150deg,#5b3f36,#c69a86);flex:none}
+.pbmeta{width:220px;flex:none}
+.pbmeta b{font-size:13px}
+.pbmeta .s{color:var(--muted);font-size:11px;margin-top:3px}
+.pbprog{flex:1;display:flex;align-items:center;gap:10px;color:var(--muted);font-size:11px}
+.pbline{flex:1;height:3px;background:#e8e5dc;border-radius:2px;position:relative}
+.pbline i{position:absolute;left:0;top:0;bottom:0;width:42%;background:var(--green);border-radius:2px}
+.pbtns{display:flex;gap:14px;align-items:center;font-size:16px;color:#4b544d}
+.pbtns .big{width:34px;height:34px;border-radius:50%;background:var(--green);color:#fff;display:flex;align-items:center;justify-content:center}
+/* sources */
+.sgrid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;margin-top:28px}
+.scard{background:#fff;border:1px solid var(--line);border-radius:8px;padding:18px}
+.scard .k{color:var(--muted);font-size:12px;letter-spacing:1px}
+.scard .v{font-size:30px;font-weight:700;margin-top:8px}
+.scard .v small{font-size:13px;color:var(--muted);font-weight:400;margin-left:6px}
+.scard .d{color:#5c665e;font-size:12.5px;margin-top:9px;line-height:1.7}
+.stlist{margin-top:14px;background:#fff;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.strow{display:flex;align-items:center;gap:14px;padding:13px 16px;border-bottom:1px solid #f0ede5}
+.strow:last-child{border-bottom:0}
+.strow .nm{width:180px}
+.strow .nm b{font-size:14px}
+.strow .nm .s{color:var(--muted);font-size:11.5px;margin-top:2px}
+.strow .num{width:70px;color:#47514a;font-size:13px}
+.strow .ok{font-size:12px;color:var(--green)}
+.strow .bad{font-size:12px;color:#a35f2a}
+.sw{width:36px;height:20px;border-radius:20px;background:#1f5f52;position:relative;flex:none}
+.sw i{position:absolute;right:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#fff}
+.sw.off{background:#dcd8cd}
+.sw.off i{right:auto;left:2px}
+</style>
+</head>
+<body>
+
+<!-- ================= 视图 1：统一搜索 ================= -->
+<section class="screen" id="search">
+<div class="nav"><div class="nav-in">
+  <div class="brand"><span class="logo">书</span><b>收藏宝库</b><span class="sub">LookSaver</span></div>
+  <nav class="menu"><a class="on">找书</a><a>影视</a><a>音乐</a><a>书架</a><a>任务</a><a>网盘</a><a>分享库</a><a>来源</a><a>设置</a></nav>
+  <div class="nav-right"><span class="pill">● 4ms</span><button class="ghost">退出</button></div>
+</div></div>
+<div class="wrap">
+  <p class="eyebrow">多源聚合 · 在线看 · 在线听 · 一键转存</p>
+  <h1 class="title serif">找一部作品，<br>然后把它带走。</h1>
+  <div class="searchbar"><input value="周杰伦 晴天"><button>搜索</button></div>
+  <div class="chips"><span>最近</span><span class="chip">流浪地球 <span style="color:#b6b1a5">×</span></span><span class="chip">周杰伦</span><span class="chip">歌手 2024</span><span class="link">清空历史</span></div>
+  <div class="tabs">
+    <div class="tab on"><span>全部</span><b>233</b></div>
+    <div class="tab"><span>书籍</span><b>96</b></div>
+    <div class="tab"><span>影视</span><b>84</b></div>
+    <div class="tab"><span>综艺</span><b>21</b></div>
+    <div class="tab"><span>音乐</span><b>132</b></div>
+  </div>
+  <div class="filters">
+    <div class="fgroup"><span class="fchip">类型 <b>全部</b> ▾</span><span class="fchip">年份 <b>不限</b> ▾</span><span class="fchip">清晰度 <b>1080P+</b> ▾</span></div>
+    <span class="fchip">网盘 <b>夸克</b> · <b>百度</b> ▾</span>
+    <span class="fchip">来源 <b>全部</b> ▾</span>
+    <span class="fchip">＋ 高级筛选</span>
+  </div>
+  <p class="stat"><b>233</b> 条 · 6/24 个来源有结果 · 2912ms · 3 个源无响应</p>
+  <div class="list">
+
+    <div class="card">
+      <div class="cover">流浪地球 2<br>海报</div>
+      <div class="body">
+        <div class="rtitle"><b>流浪地球 2</b><span class="badge">电影</span><span class="badge gray">2023</span><span class="badge warn">4K</span></div>
+        <div class="meta">科幻 / 冒险 · 173 分钟 · 导演 郭帆 · 评分 8.3</div>
+        <div class="desc">太阳危机迫近，人类建造万台行星发动机，踏上寻找新家园的旅程。</div>
+        <div class="tagrow"><span class="badge">磁力 3</span><span class="badge">网盘 2</span><span class="badge">电报 1</span><span class="badge gray">可转存 夸克 百度 115</span></div>
+      </div>
+      <div class="acts"><button class="btn primary">在线看</button><button class="btn">下载</button><button class="btn">转存网盘</button><button class="btn">详情</button></div>
+    </div>
+
+    <div class="card">
+      <div class="cover music">晴天<br>专辑封面</div>
+      <div class="body">
+        <div class="rtitle"><b>晴天</b><span class="badge">单曲</span><span class="badge gray">2003</span></div>
+        <div class="meta">周杰伦 ·《叶惠美》· 4'29" · 320kbps</div>
+        <div class="desc">故事的小黄花，从出生那年就飘着。</div>
+        <div class="tagrow"><span class="badge">网盘 2</span><span class="badge">电台 1</span><span class="badge gray">可转存 夸克 百度</span></div>
+      </div>
+      <div class="acts"><button class="btn primary">在线听</button><button class="btn">下载</button><button class="btn">转存网盘</button><button class="btn">详情</button></div>
+    </div>
+
+    <div class="card">
+      <div class="cover tv">歌手 2024<br>海报</div>
+      <div class="body">
+        <div class="rtitle"><b>歌手 2024</b><span class="badge">综艺</span><span class="badge gray">2024</span><span class="badge">更新至 12 期</span></div>
+        <div class="meta">音乐竞技 · 芒果TV · 每周五 20:00</div>
+        <div class="desc">十二位歌手同台竞演，现场观众实时投票决定去留。</div>
+        <div class="tagrow"><span class="badge">磁力 1</span><span class="badge">网盘 4</span><span class="badge gray">可转存 夸克 115</span></div>
+      </div>
+      <div class="acts"><button class="btn primary">在线看</button><button class="btn">下载</button><button class="btn">转存网盘</button><button class="btn">详情</button></div>
+    </div>
+
+    <div class="card">
+      <div class="cover">三体<br>封面</div>
+      <div class="body">
+        <div class="rtitle"><b>三体</b><span class="badge gray">书籍</span></div>
+        <div class="meta">刘慈欣 · 科幻 · 3 个来源</div>
+        <div class="desc">文化大革命期间，一次秘密军事计划改变了人类的命运。</div>
+        <div class="tagrow"><span class="badge">Legado 3</span><span class="badge gray">可转存 夸克</span></div>
+      </div>
+      <div class="acts"><button class="btn primary">在线阅读</button><button class="btn">下载</button><button class="btn">转存网盘</button><button class="btn">详情</button></div>
+    </div>
+
+  </div>
+</div>
+</section>
+
+<!-- ================= 视图 2：影视详情 ================= -->
+<section class="screen" id="movie">
+<div class="nav"><div class="nav-in">
+  <div class="brand"><span class="logo">书</span><b>收藏宝库</b><span class="sub">LookSaver</span></div>
+  <nav class="menu"><a>找书</a><a class="on">影视</a><a>音乐</a><a>书架</a><a>任务</a><a>网盘</a><a>分享库</a><a>来源</a><a>设置</a></nav>
+  <div class="nav-right"><span class="pill">● 4ms</span><button class="ghost">退出</button></div>
+</div></div>
+<div class="wrap">
+  <div class="detail">
+    <div class="poster"><div class="cap">流浪地球 2 · 2023 · 4K HDR</div></div>
+    <div class="dright">
+      <h2 class="serif">流浪地球 2</h2>
+      <div class="dmeta"><span class="score">8.3</span><span>豆瓣</span><span>·</span><span>TMDB 7.9</span><span>·</span><span>2023</span><span>·</span><span>173 分钟</span><span>·</span><span>科幻 / 冒险</span></div>
+      <p class="desc" style="margin-top:16px;font-size:14px">太阳即将毁灭，人类在地球表面建造出巨大的推进器，寻找新的家园。然而宇宙之路危机四伏，为了拯救地球，流浪地球时代的年轻人再次挺身而出，展开争分夺秒的生死之战。</p>
+      <div class="dbtns"><button class="dbtn p">▶ 在线看</button><button class="dbtn">下载 4.2GB</button><button class="dbtn">转存网盘</button><button class="dbtn">＋ 收藏</button></div>
+      <div class="sect">
+        <h3><span>播放来源</span><span class="line"></span><span style="color:#7b847e;font-weight:400;font-size:12px">3 条线路 · 均已测速</span></h3>
+        <div class="srow"><span class="idx">1</span><div class="grow"><div class="name">磁力 · 4K HDR</div><div class="sm">做种 128 · 4.2GB · 字幕内嵌 · 延迟 38ms</div></div><span class="badge">推荐</span><button class="btn" style="width:96px">在线看</button></div>
+        <div class="srow"><span class="idx">2</span><div class="grow"><div class="name">夸克网盘 · 分享链接</div><div class="sm">1080P · 2.1GB · 可直接转存到你的网盘</div></div><span class="badge">可转存</span><button class="btn" style="width:96px">转存</button></div>
+        <div class="srow"><span class="idx">3</span><div class="grow"><div class="name">电报频道 · 资源群</div><div class="sm">1080P · 分卷 2 个 · 需先加入频道</div></div><span class="badge gray">较慢</span><button class="btn" style="width:96px">详情</button></div>
+      </div>
+      <div class="sect">
+        <h3><span>相关推荐</span><span class="line"></span></h3>
+        <div class="eps"><span class="ep">流浪地球 1</span><span class="ep">三体 剧集</span><span class="ep">球状闪电</span><span class="ep">独行月球</span><span class="ep">火星救援</span><span class="ep">星际穿越</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+</section>
+
+<!-- ================= 视图 3：影视播放 ================= -->
+<section class="screen" id="play">
+<div class="nav"><div class="nav-in">
+  <div class="brand"><span class="logo">书</span><b>收藏宝库</b><span class="sub">LookSaver</span></div>
+  <nav class="menu"><a>找书</a><a class="on">影视</a><a>音乐</a><a>书架</a><a>任务</a><a>网盘</a><a>分享库</a><a>来源</a><a>设置</a></nav>
+  <div class="nav-right"><span class="pill">● 4ms</span><button class="ghost">退出</button></div>
+</div></div>
+<div class="wrap">
+  <div class="player">
+    <div class="stage"><div class="playbtn">▶</div>
+      <div class="pctrl">
+        <div class="pbar"><i></i></div>
+        <div class="pbtnrow"><span>▶</span><span>1:12:05 / 2:53:00</span><span>🔊</span><span class="r"><span class="tiny">1080P</span><span class="tiny">字幕 中文</span><span class="tiny">倍速 1.0×</span><span class="tiny">全屏</span></span></div>
+      </div>
+    </div>
+  </div>
+  <div class="plside">
+    <div class="plmain">
+      <div class="pltitle"><b class="serif">流浪地球 2</b><span class="badge">正在播放 · 线路 1</span><span class="badge gray">4K HDR</span></div>
+      <div class="meta">磁力 · 做种 128 · 已缓冲 12s · 播放器基于 hls.js，支持切换线路与字幕</div>
+      <div class="dbtns" style="margin-top:16px"><button class="dbtn">切换线路</button><button class="dbtn">下载</button><button class="dbtn">转存网盘</button><button class="dbtn">下一集 ▶</button></div>
+    </div>
+    <div class="pllist">
+      <div class="hd"><span>选集</span><span style="margin-left:auto">第 1 / 24 集</span></div>
+      <div class="epgrid"><span class="on">01</span><span>02</span><span>03</span><span>04</span><span>05</span><span>06</span><span>07</span><span>08</span><span>09</span><span>10</span><span>11</span><span>12</span><span>13</span><span>14</span><span>15</span></div>
+    </div>
+  </div>
+</div>
+</section>
+
+<!-- ================= 视图 4：音乐详情与播放 ================= -->
+<section class="screen" id="music">
+<div class="nav"><div class="nav-in">
+  <div class="brand"><span class="logo">书</span><b>收藏宝库</b><span class="sub">LookSaver</span></div>
+  <nav class="menu"><a>找书</a><a>影视</a><a class="on">音乐</a><a>书架</a><a>任务</a><a>网盘</a><a>分享库</a><a>来源</a><a>设置</a></nav>
+  <div class="nav-right"><span class="pill">● 4ms</span><button class="ghost">退出</button></div>
+</div></div>
+<div class="wrap" style="padding-bottom:120px">
+  <div class="mhero">
+    <div class="album">叶惠美<br>专辑封面</div>
+    <div class="minfo">
+      <div class="k">专辑</div>
+      <h2 class="serif">叶惠美</h2>
+      <div class="by">周杰伦 · 2003 · 11 首 · 总时长 46'12"</div>
+      <div class="mtags"><span class="badge">网盘 2</span><span class="badge">电台 1</span><span class="badge gray">320kbps FLAC 可选</span><span class="badge gray">可转存 夸克 百度</span></div>
+      <div class="mbtnrow"><button class="dbtn p">▶ 在线听</button><button class="dbtn">下载 整张</button><button class="dbtn">转存网盘</button><button class="dbtn">＋ 收藏</button></div>
+    </div>
+  </div>
+  <div class="tracks">
+    <div class="tr on"><span class="n">01</span><span class="t">以父之名</span><span class="src">夸克</span><span class="d">5'42"</span></div>
+    <div class="tr"><span class="n">02</span><span class="t">懦夫</span><span class="src">夸克</span><span class="d">3'55"</span></div>
+    <div class="tr"><span class="n">03</span><span class="t">晴天</span><span class="src">夸克</span><span class="d">4'29"</span></div>
+    <div class="tr"><span class="n">04</span><span class="t">三年二班</span><span class="src">百度</span><span class="d">4'03"</span></div>
+    <div class="tr"><span class="n">05</span><span class="t">东风破</span><span class="src">百度</span><span class="d">5'14"</span></div>
+    <div class="tr"><span class="n">06</span><span class="t">你听得到</span><span class="src">夸克</span><span class="d">3'30"</span></div>
+    <div class="tr"><span class="n">07</span><span class="t">同一种调调</span><span class="src">夸克</span><span class="d">3'58"</span></div>
+    <div class="tr"><span class="n">08</span><span class="t">她的睫毛</span><span class="src">百度</span><span class="d">3'44"</span></div>
+  </div>
+</div>
+<div class="playbar"><div class="pbin">
+  <span class="pbcover"></span>
+  <div class="pbmeta"><b>晴天</b><div class="s">周杰伦 · 叶惠美</div></div>
+  <div class="pbtns"><span>⏮</span><span class="big">▶</span><span>⏭</span></div>
+  <div class="pbprog"><span>1:48</span><span class="pbline"><i></i></span><span>4:29</span></div>
+  <div class="pbtns"><span>🔊</span><span>🔁</span><span style="font-size:11px;color:#7b847e">320kbps</span></div>
+</div></div>
+</section>
+
+<!-- ================= 视图 5：来源管理 ================= -->
+<section class="screen" id="sources">
+<div class="nav"><div class="nav-in">
+  <div class="brand"><span class="logo">书</span><b>收藏宝库</b><span class="sub">LookSaver</span></div>
+  <nav class="menu"><a>找书</a><a>影视</a><a>音乐</a><a>书架</a><a>任务</a><a>网盘</a><a>分享库</a><a class="on">来源</a><a>设置</a></nav>
+  <div class="nav-right"><span class="pill">● 4ms</span><button class="ghost">退出</button></div>
+</div></div>
+<div class="wrap">
+  <p class="eyebrow">SOURCE MANAGEMENT</p>
+  <h1 class="title serif" style="font-size:40px">一个仓库，三类来源。</h1>
+  <div class="sgrid">
+    <div class="scard"><div class="k">书籍源 · Legado</div><div class="v">56 <small>条</small></div><div class="d">52 正常 · 4 异常<br>最近体检 3 分钟前</div></div>
+    <div class="scard"><div class="k">影视源 · 磁力 / 网盘 / 电报</div><div class="v">18 <small>条</small></div><div class="d">16 正常 · 2 限速<br>含 TMDB 元数据与字幕站</div></div>
+    <div class="scard"><div class="k">音乐源 · 网盘 / 电台</div><div class="v">12 <small>条</small></div><div class="d">11 正常 · 1 需登录<br>支持整张专辑解析</div></div>
+  </div>
+  <div class="stlist">
+    <div class="strow"><div class="nm"><b>TMDB 元数据</b><div class="s">影视 · 官方 API · 海报与简介</div></div><span class="num">84 条</span><span class="ok">正常</span><div class="sw"><i></i></div><button class="btn" style="width:80px">体检</button></div>
+    <div class="strow"><div class="nm"><b>磁力聚合</b><div class="s">影视 · 3 个站点轮询 · 支持 4K</div></div><span class="num">36 条</span><span class="ok">正常</span><div class="sw"><i></i></div><button class="btn" style="width:80px">体检</button></div>
+    <div class="strow"><div class="nm"><b>夸克网盘分享库</b><div class="s">影视 / 音乐 · 可转存</div></div><span class="num">58 条</span><span class="ok">正常</span><div class="sw"><i></i></div><button class="btn" style="width:80px">体检</button></div>
+    <div class="strow"><div class="nm"><b>电报频道 · 资源群</b><div class="s">影视 / 音乐 · 需代理</div></div><span class="num">21 条</span><span class="bad">限速</span><div class="sw off"><i></i></div><button class="btn" style="width:80px">体检</button></div>
+    <div class="strow"><div class="nm"><b>MusicBrainz</b><div class="s">音乐 · 专辑与曲目元数据</div></div><span class="num">12 条</span><span class="ok">正常</span><div class="sw"><i></i></div><button class="btn" style="width:80px">体检</button></div>
+    <div class="strow"><div class="nm"><b>网易云电台</b><div class="s">音乐 · 歌单与试听</div></div><span class="num">8 条</span><span class="ok">正常</span><div class="sw"><i></i></div><button class="btn" style="width:80px">体检</button></div>
+  </div>
+  <div class="dbtns" style="margin-top:20px"><button class="dbtn p">＋ 新增来源</button><button class="dbtn">批量导入</button><button class="dbtn">全部体检</button></div>
+</div>
+</section>
+
+<script>
+(function(){
+  var id=(location.hash||'#search').slice(1);
+  var ok=false;
+  document.querySelectorAll('.screen').forEach(function(s){
+    if(s.id===id){s.classList.add('show');ok=true;}
+  });
+  if(!ok){document.getElementById('search').classList.add('show');}
+})();
+</script>
+</body>
+</html>

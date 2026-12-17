@@ -1,0 +1,29 @@
+# 运行期数据：数据库、缓存、日志
+data/
+*.db
+*.db-shm
+*.db-wal
+*.log
+
+# 编译产物
+bin/
+/looksaver
+/looksaver.exe
+
+# 前端
+node_modules/
+internal/web/dist/*
+!internal/web/dist/.gitkeep
+
+# 本地素材
+testdata/
+.env
+.env.local
+
+# 编辑器 / 系统
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+ui/shots/.chrome-profile/
+ui/shots/.dbg-profile/
