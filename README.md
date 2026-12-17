@@ -105,8 +105,8 @@
 
 黑色窗口就是服务本身，使用期间不要关；关掉窗口即停止。数据库和密钥都在 exe 旁边的 `data` 目录。
 
-> 想换端口：先执行 `set LOOKSAVER_ADDR=:9000`，再运行 `start-windows.bat`。
-> 想让局域网其它设备访问：用 `LOOKSAVER_ADDR=0.0.0.0:8080`，并放行系统防火墙。
+> 想换端口：在该目录打开命令行，先执行 `set LOOKSAVER_ADDR=:9000`，再用 `start-windows.bat` 启动（直接在资源管理器双击不会继承这个变量）。
+> 想让局域网其它设备访问：用 `set LOOKSAVER_ADDR=0.0.0.0:8080`，并放行系统防火墙。
 
 ### 方式二：Linux / macOS
 
