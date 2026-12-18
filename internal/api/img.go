@@ -22,9 +22,13 @@ import (
 )
 
 const (
-	imgMaxBytes  = 3 << 20
-	imgTTL       = 6 * time.Hour
-	imgCacheKeys = 400
+	imgMaxBytes = 3 << 20
+	imgTTL      = 6 * time.Hour
+	// 双上限：条数 + 总字节。只按条数限的话，400 条 × 3MB 的理论上限是 1.2GB，
+	// 一个登录用户轮流请求大图就能把常驻内存打上去；正常封面几十 KB，
+	// 64MB 足够热门封面全住下，也给了恶意请求一个硬顶。
+	imgCacheKeys     = 400
+	imgCacheMaxBytes = 64 << 20
 )
 
 // 只放行真正的位图。以前是「image/ 前缀都过」，于是 image/svg+xml 也能从本站发出去：
@@ -50,10 +54,40 @@ type imgEntry struct {
 var imgCache = struct {
 	sync.Mutex
 	items map[string]*imgEntry
+	bytes int64
 }{items: make(map[string]*imgEntry)}
 
-// imgAuthorized 认三种凭证：Authorization 头、?k= 的看图专用凭证（当前）、
-// ?t= 里的 access token（老前端还在用，等版本淘汰后可以删）。
+// evictLocked 给新图腾地方：先丢过期的；条数或总字节还超就再丢四分之一。
+// 需要已持有 imgCache.Lock。map 遍历序是随机的，等价于随机淘汰——
+// 对 TTL 缓存足够，也不必为「最老」多维护一份时间堆。
+func evictLocked(needBytes int64, now time.Time) {
+	for k, e := range imgCache.items {
+		if now.After(e.expires) {
+			imgCache.bytes -= int64(len(e.data))
+			delete(imgCache.items, k)
+		}
+	}
+	for imgCache.bytes+needBytes > imgCacheMaxBytes || len(imgCache.items) >= imgCacheKeys {
+		if len(imgCache.items) == 0 {
+			break
+		}
+		drop := len(imgCache.items) / 4
+		if drop == 0 {
+			drop = 1
+		}
+		for k, e := range imgCache.items {
+			if drop <= 0 {
+				break
+			}
+			imgCache.bytes -= int64(len(e.data))
+			delete(imgCache.items, k)
+			drop--
+		}
+	}
+}
+
+// imgAuthorized 认两种凭证：Authorization 头、?k= 的看图专用凭证。
+// 旧版 ?t=<access token> 已下线：完整 API 令牌进 URL 会留在浏览器历史和反代日志里。
 func (s *Server) imgAuthorized(r *http.Request) bool {
 	raw := r.Header.Get("Authorization")
 	if strings.HasPrefix(raw, "Bearer ") {
@@ -65,18 +99,13 @@ func (s *Server) imgAuthorized(r *http.Request) bool {
 	if k := strings.TrimSpace(q.Get("k")); k != "" && auth.VerifyImgKey(s.cfg.Secret, k) {
 		return true
 	}
-	if t := strings.TrimSpace(q.Get("t")); t != "" {
-		if _, err := auth.ParseAccessToken(s.cfg.Secret, t); err == nil {
-			return true
-		}
-	}
 	return false
 }
 
 func (s *Server) handleImageProxy(w http.ResponseWriter, r *http.Request) {
 	// 这个端口本来就只给已登录的人用，但代理功能一旦能被匿名调用，就是一个
 	// 免费的公网图片代理（谁来都能借它刷别的站）。<img> 带不了 Bearer 头，
-	// 所以额外接受 ?t=<access token>。
+	// 所以额外接受短期、只用于看图的 ?k= imgKey。
 	if !s.imgAuthorized(r) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
@@ -132,27 +161,15 @@ func (s *Server) handleImageProxy(w http.ResponseWriter, r *http.Request) {
 	}
 
 	imgCache.Lock()
-	if len(imgCache.items) >= imgCacheKeys {
-		// 以前是整表清空：满的那一刻所有封面都要重新回源，最坏的时机做最坏的事。
-		// 现在先清过期的，还满就只淘汰四分之一（够老的那批）。
-		now := time.Now()
-		for k, e := range imgCache.items {
-			if now.After(e.expires) {
-				delete(imgCache.items, k)
-			}
-		}
-		if len(imgCache.items) >= imgCacheKeys {
-			drop := len(imgCache.items) / 4
-			for k := range imgCache.items {
-				if drop <= 0 {
-					break
-				}
-				delete(imgCache.items, k)
-				drop--
-			}
-		}
+	now := time.Now()
+	// 同 key 重写时先把旧体积扣掉，账才平
+	if old, ok := imgCache.items[key]; ok {
+		imgCache.bytes -= int64(len(old.data))
+		delete(imgCache.items, key)
 	}
-	imgCache.items[key] = &imgEntry{data: data, ctype: ctype, expires: time.Now().Add(imgTTL)}
+	evictLocked(int64(len(data)), now)
+	imgCache.items[key] = &imgEntry{data: data, ctype: ctype, expires: now.Add(imgTTL)}
+	imgCache.bytes += int64(len(data))
 	imgCache.Unlock()
 
 	w.Header().Set("Content-Type", ctype)

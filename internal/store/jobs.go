@@ -89,7 +89,7 @@ func (s *Store) UpdateJob(ctx context.Context, id int64, status string, progress
 func (s *Store) GetJob(ctx context.Context, id int64) (JobRow, error) {
 	var j JobRow
 	var created, finished int64
-	err := s.db.QueryRowContext(ctx, `
+	err := s.rdb.QueryRowContext(ctx, `
 		SELECT id, type, COALESCE(user_id,0), payload, status, progress,
 		       COALESCE(error_code,''), COALESCE(error_msg,''), COALESCE(result,''), created_at, COALESCE(finished_at,0)
 		FROM jobs WHERE id = ?`, id).
@@ -112,7 +112,7 @@ func (s *Store) ListJobs(ctx context.Context, userID int64, limit int) ([]JobRow
 	if limit <= 0 || limit > 100 {
 		limit = 20
 	}
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT id, type, COALESCE(user_id,0), payload, status, progress,
 		       COALESCE(error_code,''), COALESCE(error_msg,''), COALESCE(result,''), created_at, COALESCE(finished_at,0)
 		FROM jobs WHERE user_id = ? ORDER BY id DESC LIMIT ?`, userID, limit)
@@ -167,8 +167,52 @@ func (s *Store) FailStaleJobs(ctx context.Context) (int64, error) {
 // 失败的任务也消耗了抓取次数，不能让他靠「失败重试」绕过上限。
 func (s *Store) CountJobsSince(ctx context.Context, userID int64, jobType string, since int64) (int, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx,
+	err := s.rdb.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM jobs WHERE user_id = ? AND type = ? AND created_at >= ?`,
 		userID, jobType, since).Scan(&n)
 	return n, err
+}
+
+// ErrQuotaExceeded 表示当日任务数已达上限，api 层翻成 429。
+var ErrQuotaExceeded = errors.New("QUOTA_EXCEEDED")
+
+// CreateJobLimited 与 CreateJob 一样建任务，但把「数今天已建的任务」和「插入新任务」
+// 放进同一事务：并发狂点时没有 check-then-create 的窗口——不然 N 个并发请求
+// 都看到 used=limit-1，一起放行，日上限形同虚设。dailyLimit <= 0 表示不限额，
+// 等价于 CreateJob。since 是统计起点（当天 0 点），与 CountJobsSince 同口径。
+func (s *Store) CreateJobLimited(ctx context.Context, jobType string, userID int64, payload any, dailyLimit int, since int64) (int64, error) {
+	if dailyLimit <= 0 {
+		return s.CreateJob(ctx, jobType, userID, payload)
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return 0, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var used int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM jobs WHERE user_id = ? AND type = ? AND created_at >= ?`,
+		userID, jobType, since).Scan(&used); err != nil {
+		return 0, err
+	}
+	if used >= dailyLimit {
+		return 0, ErrQuotaExceeded
+	}
+	now := time.Now().Unix()
+	res, err := tx.ExecContext(ctx,
+		`INSERT INTO jobs (type, user_id, payload, status, progress, next_run_at, created_at)
+		 VALUES (?, ?, ?, 'queued', 0, ?, ?)`,
+		jobType, userID, string(raw), now, now)
+	if err != nil {
+		return 0, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+	return id, tx.Commit()
 }

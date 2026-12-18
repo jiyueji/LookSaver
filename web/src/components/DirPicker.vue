@@ -2,9 +2,10 @@
 /* 网盘目录选择器：输入框 + 面包屑浏览。
    转存弹窗和任务中心的「存网盘」都用这一套——同一件事不该有两种长相，
    更不该在一个地方只能手打路径、另一个地方能点着选。 */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { listDriveDirs, type DriveDir } from '../api/client'
 import { cleanPath } from '../utils/drivePath'
+import { pushDialogEsc } from '../lib/dialogEsc'
 
 const props = withDefaults(
   defineProps<{
@@ -111,13 +112,24 @@ function useCurrentDir() {
   browseOpen.value = false
 }
 
-// 目录是弹窗形式，Esc 要能关；监听放在组件级，避免每次开关重复绑
-function onKey(e: KeyboardEvent) {
-  if (e.key === 'Escape' && browseOpen.value) browseOpen.value = false
-}
-
-onMounted(() => window.addEventListener('keydown', onKey))
-onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
+// 目录浏览器是「弹窗里的弹窗」，只在它打开期间占据全局 Esc 栈顶：
+// 第一次 Esc 只关浏览器，再按一次才轮到外面的转存弹窗。
+// 以前常驻监听 window，浏览器没开也抢 Esc，把外面弹窗一起关掉。
+let popEsc: (() => void) | null = null
+watch(browseOpen, (open) => {
+  if (open) {
+    popEsc = pushDialogEsc(() => {
+      browseOpen.value = false
+    })
+  } else {
+    popEsc?.()
+    popEsc = null
+  }
+})
+onBeforeUnmount(() => {
+  popEsc?.()
+  popEsc = null
+})
 
 // 换账号：那是另一块盘，旧路径在它里面没有意义（夸克的「我的资源」在百度上就不存在），
 // 直接回到根目录重列。以前只重列不清路径，用户选完夸克目录再切百度就吃一个 502。

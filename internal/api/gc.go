@@ -30,15 +30,26 @@ const (
 )
 
 func (s *Server) startFileGC() {
-	go func() {
+	s.safeGo("filegc", 0, func() {
 		// 启动先等一会儿：别和应用初始化抢 IO，也别在用户刚启动时删他的文件
 		time.Sleep(90 * time.Second)
 		for {
-			s.cleanExports()
-			s.cleanMediaDownloads()
+			s.gcOnce()
 			time.Sleep(exportGCEvery)
 		}
+	})
+}
+
+// gcOnce 跑一轮回收。文件操作也可能 panic（怪字符路径、并发删除的竞态等），
+// 这是常驻循环，一次 panic 就是整个进程死——每轮各自 recover，坏一轮不停下一轮。
+func (s *Server) gcOnce() {
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("文件回收 panic", "panic", r)
+		}
 	}()
+	s.cleanExports()
+	s.cleanMediaDownloads()
 }
 
 type exportFile struct {
@@ -58,6 +69,11 @@ func (s *Server) cleanExports() int {
 	var total int64
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasPrefix(e.Name(), "job_") {
+			continue
+		}
+		// .part 是正在写的半截文件，与 cleanMediaDownloads 同一口径：不计数也不删。
+		// 计入的话它既占总量配额又可能在收尾瞬间被按「超量」删掉。
+		if strings.HasSuffix(e.Name(), ".part") {
 			continue
 		}
 		info, err := e.Info()

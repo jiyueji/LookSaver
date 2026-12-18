@@ -28,11 +28,32 @@ async function probe() {
   }
 }
 
+// 轮询跟着页面可见性走（同 ActivityBar 的做法）：标签页切到后台就别每 30 秒
+// 空打一次 /healthz，回来立刻补一次。挂着的后台标签最省，数字也最新鲜。
+function onVisible() {
+  if (document.hidden) return
+  if (timer) window.clearTimeout(timer)
+  void tick()
+}
+
+async function tick() {
+  await probe()
+  if (!alive) return
+  timer = window.setTimeout(tick, 30_000)
+}
+
+let alive = false
+
 onMounted(() => {
-  probe()
-  timer = window.setInterval(probe, 30_000)
+  alive = true
+  void tick()
+  document.addEventListener('visibilitychange', onVisible)
 })
-onUnmounted(() => window.clearInterval(timer))
+onUnmounted(() => {
+  alive = false
+  if (timer) window.clearTimeout(timer)
+  document.removeEventListener('visibilitychange', onVisible)
+})
 </script>
 
 <template>

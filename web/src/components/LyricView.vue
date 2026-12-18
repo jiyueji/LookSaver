@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 歌词滚动视图：外面只给「行」和「当前秒数」，滚动和淡出都在这里。
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { activeLine, type LyricLine } from '../lib/lrc'
 
 const props = withDefaults(
@@ -24,10 +24,14 @@ const pad = computed(() => Math.round(props.height * 0.42) + 'px')
 const box = ref<HTMLElement | null>(null)
 const active = computed(() => activeLine(props.lines, props.cur))
 
-// 每次换行把当前行滚到中间；用 scrollTo 而不是锚点，避免整页跟着跳。
-// 用两边的 getBoundingClientRect 差值算位移，不依赖 offsetParent——
-// 弹窗里的容器 offsetTop 是相对面板算的，直接用会把滚动静默滚偏。
-watch(active, async (i) => {
+/** 第一次定位用瞬时滚动：歌放到一半才打开弹窗时应该直接落在当前句，
+ *  而不是从第一句一路平滑滑过去；之后的换行才是平滑滚动。 */
+let positioned = false
+
+/** 把第 i 行滚到可视区正中。用 scrollTo 而不是锚点，避免整页跟着跳；
+ *  用两边的 getBoundingClientRect 差值算位移，不依赖 offsetParent——
+ *  弹窗里的容器 offsetTop 是相对面板算的，直接用会把滚动静默滚偏。 */
+async function centerLine(i: number) {
   if (i < 0) return
   await nextTick()
   const el = box.value
@@ -37,9 +41,19 @@ watch(active, async (i) => {
   const delta = row.getBoundingClientRect().top - el.getBoundingClientRect().top
   el.scrollTo({
     top: el.scrollTop + delta - el.clientHeight / 2 + row.clientHeight / 2,
-    behavior: 'smooth'
+    behavior: positioned ? 'smooth' : 'auto'
   })
+  positioned = true
+}
+
+// 歌词是 v-if 挂出来的：歌放到一半才点开弹窗时 active 已经是中间某行，
+// watch 只在「变化」时触发，不在挂载时补这一下就会永远停在第一句。
+onMounted(() => {
+  if (props.lines.length) centerLine(active.value)
 })
+
+// 之后每次换行平滑滚到中间。
+watch(active, (i) => centerLine(i))
 </script>
 
 <template>

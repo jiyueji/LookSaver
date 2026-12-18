@@ -189,7 +189,7 @@ func (s *Store) SaveChapters(ctx context.Context, bookSourceID int64, chapters [
 
 // ListChapters 读目录缓存。
 func (s *Store) ListChapters(ctx context.Context, bookSourceID int64) ([]ChapterRow, error) {
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := s.rdb.QueryContext(ctx,
 		`SELECT idx, title, url, COALESCE(volume,''), fetched FROM chapters WHERE book_source_id = ? ORDER BY idx`,
 		bookSourceID)
 	if err != nil {
@@ -211,7 +211,7 @@ func (s *Store) ListChapters(ctx context.Context, bookSourceID int64) ([]Chapter
 // GetChapter 取单章元信息（正文抓取需要它的 url）。
 func (s *Store) GetChapter(ctx context.Context, bookSourceID int64, idx int) (ChapterRow, error) {
 	var c ChapterRow
-	err := s.db.QueryRowContext(ctx,
+	err := s.rdb.QueryRowContext(ctx,
 		`SELECT idx, title, url, COALESCE(volume,''), fetched FROM chapters WHERE book_source_id = ? AND idx = ?`,
 		bookSourceID, idx).Scan(&c.Idx, &c.Title, &c.URL, &c.Volume, &c.Fetched)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -223,7 +223,7 @@ func (s *Store) GetChapter(ctx context.Context, bookSourceID int64, idx int) (Ch
 // GetChapterContent 读正文缓存；第二个返回值表示是否命中。
 func (s *Store) GetChapterContent(ctx context.Context, bookSourceID int64, idx int) (string, bool, error) {
 	var content string
-	err := s.db.QueryRowContext(ctx,
+	err := s.rdb.QueryRowContext(ctx,
 		`SELECT content FROM chapter_contents WHERE book_source_id = ? AND idx = ?`, bookSourceID, idx).Scan(&content)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
@@ -258,7 +258,7 @@ func (s *Store) SaveChapterContent(ctx context.Context, bookSourceID int64, idx 
 // LookupBookSource 按 (源, 书籍地址) 找已有映射，找不到返回 ErrNotFound。
 func (s *Store) LookupBookSource(ctx context.Context, sourceID int64, url string) (int64, int64, error) {
 	var bsID, bookID int64
-	err := s.db.QueryRowContext(ctx,
+	err := s.rdb.QueryRowContext(ctx,
 		`SELECT id, book_id FROM book_sources WHERE source_id = ? AND url = ?`, sourceID, url).Scan(&bsID, &bookID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, 0, ErrNotFound
@@ -269,7 +269,7 @@ func (s *Store) LookupBookSource(ctx context.Context, sourceID int64, url string
 // ListSiblingBookSources 取同一本书在其他书源上的记录，用于缺章缝合。
 // 按「章节数多、最近更新」优先，缝合时先试最可能全的那个源。
 func (s *Store) ListSiblingBookSources(ctx context.Context, bookID, excludeBSID int64) ([]BookSourceRef, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT bs.id, b.id, bs.source_id, COALESCE(bs.url,''), b.title, b.author, COALESCE(b.cover,''), COALESCE(b.intro,''),
 		       COALESCE(bs.latest_chapter,''), COALESCE(bs.chapter_count,0)
 		FROM book_sources bs JOIN books b ON b.id = bs.book_id
@@ -295,7 +295,7 @@ func (s *Store) ListSiblingBookSources(ctx context.Context, bookID, excludeBSID 
 // GetBookSourceRef 取一条 book_sources 及其所属书的信息。
 func (s *Store) GetBookSourceRef(ctx context.Context, bsID int64) (BookSourceRef, error) {
 	var ref BookSourceRef
-	err := s.db.QueryRowContext(ctx, `
+	err := s.rdb.QueryRowContext(ctx, `
 		SELECT bs.id, b.id, bs.source_id, COALESCE(bs.url,''), b.title, b.author, COALESCE(b.cover,''), COALESCE(b.intro,''),
 		       COALESCE(bs.latest_chapter,''), COALESCE(bs.chapter_count,0)
 		FROM book_sources bs JOIN books b ON b.id = bs.book_id WHERE bs.id = ?`, bsID).
@@ -334,7 +334,7 @@ func (s *Store) SetBookTitleIfPlaceholder(ctx context.Context, bsID int64, title
 func (s *Store) AddShelf(ctx context.Context, userID, bookID int64) error {
 	var title, author, cover, intro string
 	var rating float64
-	err := s.db.QueryRowContext(ctx,
+	err := s.rdb.QueryRowContext(ctx,
 		`SELECT title, COALESCE(author,''), COALESCE(cover,''), COALESCE(intro,''), COALESCE(rating,0)
 		 FROM books WHERE id = ?`, bookID).Scan(&title, &author, &cover, &intro, &rating)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -344,7 +344,7 @@ func (s *Store) AddShelf(ctx context.Context, userID, bookID int64) error {
 		return err
 	}
 	var units int
-	if err := s.db.QueryRowContext(ctx,
+	if err := s.rdb.QueryRowContext(ctx,
 		`SELECT COALESCE(MAX(chapter_count),0) FROM book_sources WHERE book_id = ?`, bookID).Scan(&units); err != nil {
 		return err
 	}
@@ -362,7 +362,7 @@ func (s *Store) AddShelf(ctx context.Context, userID, bookID int64) error {
 // ListShelf 书架列表：每本书带上默认阅读源、进度与来源名。
 // 数据源是 library_item(kind='book')，正文链路仍走 books / book_sources。
 func (s *Store) ListShelf(ctx context.Context, userID int64) ([]ShelfItem, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT b.id, b.title, b.author, COALESCE(b.cover,''), COALESCE(b.intro,''),
 		       li.created_at,
 		       COALESCE(bs.id, 0), COALESCE(bs.source_id, 0), COALESCE(bs.url,''), COALESCE(bs.latest_chapter,''), COALESCE(bs.chapter_count, 0),
@@ -441,7 +441,7 @@ func (s *Store) SaveProgress(ctx context.Context, userID, bookID, bookSourceID i
 
 // GetProgress 读进度，没有记录时返回零值。
 func (s *Store) GetProgress(ctx context.Context, userID, bookID int64) (bookSourceID int64, chapterIdx int, scrollPct float64, err error) {
-	err = s.db.QueryRowContext(ctx,
+	err = s.rdb.QueryRowContext(ctx,
 		`SELECT COALESCE(book_source_id,0), chapter_idx, scroll_pct FROM read_progress WHERE user_id = ? AND book_id = ?`,
 		userID, bookID).Scan(&bookSourceID, &chapterIdx, &scrollPct)
 	if errors.Is(err, sql.ErrNoRows) {

@@ -200,7 +200,7 @@ func (s *Store) ListLibrary(ctx context.Context, userID int64, f LibraryFilter) 
 	}
 	args = append(args, limit, f.Offset)
 
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := s.rdb.QueryContext(ctx,
 		`SELECT `+libItemCols+` FROM library_item WHERE `+strings.Join(where, " AND ")+
 			` ORDER BY `+order+` LIMIT ? OFFSET ?`, args...)
 	if err != nil {
@@ -221,7 +221,7 @@ func (s *Store) ListLibrary(ctx context.Context, userID int64, f LibraryFilter) 
 
 // CountLibraryByKind 给导航和库页顶部统计用。
 func (s *Store) CountLibraryByKind(ctx context.Context, userID int64) (map[string]int, error) {
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := s.rdb.QueryContext(ctx,
 		`SELECT kind, COUNT(1) FROM library_item WHERE user_id = ? GROUP BY kind`, userID)
 	if err != nil {
 		return nil, err
@@ -241,7 +241,7 @@ func (s *Store) CountLibraryByKind(ctx context.Context, userID int64) (map[strin
 
 // GetLibraryItem 取一个作品（校验归属）。
 func (s *Store) GetLibraryItem(ctx context.Context, userID, id int64) (LibraryItem, error) {
-	row := s.db.QueryRowContext(ctx,
+	row := s.rdb.QueryRowContext(ctx,
 		`SELECT `+libItemCols+` FROM library_item WHERE id = ? AND user_id = ?`, id, userID)
 	it, err := scanLibraryItem(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -252,7 +252,7 @@ func (s *Store) GetLibraryItem(ctx context.Context, userID, id int64) (LibraryIt
 
 // FindLibraryByKey 按幂等键查。
 func (s *Store) FindLibraryByKey(ctx context.Context, userID int64, key string) (LibraryItem, bool, error) {
-	row := s.db.QueryRowContext(ctx,
+	row := s.rdb.QueryRowContext(ctx,
 		`SELECT `+libItemCols+` FROM library_item WHERE user_id = ? AND source_key = ?`, userID, key)
 	it, err := scanLibraryItem(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -469,7 +469,7 @@ func (s *Store) ReplaceEntries(ctx context.Context, itemID int64, entries []Libr
 
 // ListEntries 取条目，按 idx 升序。
 func (s *Store) ListEntries(ctx context.Context, itemID int64) ([]LibraryEntry, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT id, item_id, idx, title, url, provider, quality, duration, size, available
 		FROM library_entry WHERE item_id = ? ORDER BY idx ASC`, itemID)
 	if err != nil {
@@ -495,7 +495,7 @@ func (s *Store) ListEntries(ctx context.Context, itemID int64) ([]LibraryEntry, 
 func (s *Store) GetEntry(ctx context.Context, userID, itemID, idx int64) (LibraryEntry, error) {
 	var e LibraryEntry
 	var avail int
-	err := s.db.QueryRowContext(ctx, `
+	err := s.rdb.QueryRowContext(ctx, `
 		SELECT e.id, e.item_id, e.idx, e.title, e.url, e.provider, e.quality, e.duration, e.size, e.available
 		FROM library_entry e JOIN library_item i ON i.id = e.item_id
 		WHERE e.item_id = ? AND e.idx = ? AND i.user_id = ?`, itemID, idx, userID).
@@ -514,7 +514,7 @@ func (s *Store) GetEntry(ctx context.Context, userID, itemID, idx int64) (Librar
 func (s *Store) GetEntryByID(ctx context.Context, id int64) (LibraryEntry, error) {
 	var e LibraryEntry
 	var avail int
-	err := s.db.QueryRowContext(ctx, `
+	err := s.rdb.QueryRowContext(ctx, `
 		SELECT id, item_id, idx, title, url, provider, quality, duration, size, available
 		FROM library_entry WHERE id = ?`, id).
 		Scan(&e.ID, &e.ItemID, &e.Idx, &e.Title, &e.URL, &e.Provider, &e.Quality, &e.Duration, &e.Size, &avail)
@@ -554,7 +554,7 @@ type Playlist struct {
 }
 
 func (s *Store) ListPlaylists(ctx context.Context, userID int64) ([]Playlist, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT p.id, p.user_id, p.name, p.kind, p.external_ref, p.created_at,
 		       (SELECT COUNT(1) FROM playlist_track t WHERE t.playlist_id = p.id)
 		FROM playlist p WHERE p.user_id = ? ORDER BY p.id ASC`, userID)
@@ -600,7 +600,7 @@ func (s *Store) CreatePlaylist(ctx context.Context, userID int64, name, kind, re
 func (s *Store) FindPlaylistByName(ctx context.Context, userID int64, name string) (Playlist, bool, error) {
 	var p Playlist
 	var created int64
-	err := s.db.QueryRowContext(ctx,
+	err := s.rdb.QueryRowContext(ctx,
 		`SELECT id, user_id, name, kind, external_ref, created_at,
 		        (SELECT COUNT(1) FROM playlist_track t WHERE t.playlist_id = playlist.id)
 		 FROM playlist WHERE user_id = ? AND LOWER(name) = LOWER(?) LIMIT 1`,
@@ -636,7 +636,7 @@ func (s *Store) AddPlaylistTrack(ctx context.Context, userID, playlistID, itemID
 // 导入外部歌单时要保留原来的顺序，光靠标题排序会把「第 1 首」打散。
 func (s *Store) AddPlaylistTrackAt(ctx context.Context, userID, playlistID, itemID int64, idx int) error {
 	var owner int64
-	if err := s.db.QueryRowContext(ctx, `SELECT user_id FROM playlist WHERE id = ?`, playlistID).Scan(&owner); err != nil {
+	if err := s.rdb.QueryRowContext(ctx, `SELECT user_id FROM playlist WHERE id = ?`, playlistID).Scan(&owner); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -660,7 +660,7 @@ func (s *Store) AddPlaylistTrackAt(ctx context.Context, userID, playlistID, item
 
 func (s *Store) RemovePlaylistTrack(ctx context.Context, userID, playlistID, itemID int64) error {
 	var owner int64
-	if err := s.db.QueryRowContext(ctx, `SELECT user_id FROM playlist WHERE id = ?`, playlistID).Scan(&owner); err != nil {
+	if err := s.rdb.QueryRowContext(ctx, `SELECT user_id FROM playlist WHERE id = ?`, playlistID).Scan(&owner); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -676,7 +676,7 @@ func (s *Store) RemovePlaylistTrack(ctx context.Context, userID, playlistID, ite
 
 // ListPlaylistTracks 返回歌单里的音乐作品，按加入时的次序（导入的歌单保留原顺序）。
 func (s *Store) ListPlaylistTracks(ctx context.Context, userID, playlistID int64) ([]LibraryItem, error) {
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := s.rdb.QueryContext(ctx,
 		`SELECT `+libItemCols+` FROM library_item
 		 WHERE user_id = ? AND id IN (SELECT item_id FROM playlist_track WHERE playlist_id = ?)
 		 ORDER BY (SELECT t.idx FROM playlist_track t WHERE t.playlist_id = ? AND t.item_id = library_item.id) ASC,

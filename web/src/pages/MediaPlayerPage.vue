@@ -93,7 +93,13 @@ function readProgress() {
 /** 起播位置：metadata 一到就跳，之前先记着 */
 const pendingResume = ref<number | null>(null)
 
+/** 换集竞态守卫：快速连点「下一集 / 换线路」时两个 load 并发，
+ *  先发出的慢响应后回来会把 info 覆盖成旧集地址、播错集。
+ *  只有最新一次 load 才允许写状态，过期的那次静默作废。 */
+let loadSeq = 0
+
 async function load() {
+  const seq = ++loadSeq
   loading.value = true
   error.value = ''
   outroFired = false
@@ -105,6 +111,7 @@ async function load() {
       serverResume(),
       loadSkip()
     ])
+    if (seq !== loadSeq) return
 
     // 起播位置，三级：地址栏 ?t=（影库点「继续看」）＞ 服务端进度（本集对得上才跳）
     // ＞ 本机旧数据。服务端那份是跨设备的关键，所以排在 localStorage 前面。
@@ -123,13 +130,15 @@ async function load() {
     item.value = it
     info.value = pi
     await nextTick()
+    if (seq !== loadSeq) return
     const el = video()
     if (el) el.playbackRate = rate.value
   } catch (err: any) {
+    if (seq !== loadSeq) return
     error.value = err?.message || '播放失败'
     toastError(error.value)
   } finally {
-    loading.value = false
+    if (seq === loadSeq) loading.value = false
   }
 }
 

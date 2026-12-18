@@ -14,6 +14,7 @@ import {
   type TocResponse
 } from '../api/client'
 import { toastError, toastSuccess } from '../lib/toast'
+import { hasDialogEsc } from '../lib/dialogEsc'
 import { loadAlts, sameChapter, type AltSource } from '../lib/bookAlts'
 
 const route = useRoute()
@@ -43,6 +44,12 @@ const staleNote = ref('')
 const tocOpen = ref(false)
 const filter = ref('')
 const activeIdx = ref(0)
+// 目录可能有几千章，全部 v-for 出来首次打开会明显卡顿。这里按固定行高
+// 只渲染视口附近的一小段，上下用占位块撑开滚动高度。
+const TOC_ROW_H = 33
+const tocListEl = ref<HTMLElement | null>(null)
+const tocScrollTop = ref(0)
+const tocViewportH = ref(480)
 
 // 排版：字体大小 / 行高 / 主题，存本地，下次进来还是自己的口味
 const fontSize = ref(Number(localStorage.getItem('bs.fontSize') || 19))
@@ -81,6 +88,18 @@ const filteredChapters = computed(() => {
   return list.filter((c) => c.title.includes(q) || String(c.idx) === q)
 })
 
+const tocStart = computed(() => {
+  const visible = Math.ceil(tocViewportH.value / TOC_ROW_H)
+  return Math.max(0, Math.floor(tocScrollTop.value / TOC_ROW_H) - visible)
+})
+const tocEnd = computed(() => {
+  const visible = Math.ceil(tocViewportH.value / TOC_ROW_H)
+  return Math.min(filteredChapters.value.length, tocStart.value + visible * 3)
+})
+const tocRows = computed(() => filteredChapters.value.slice(tocStart.value, tocEnd.value))
+const tocPadTop = computed(() => tocStart.value * TOC_ROW_H)
+const tocPadBottom = computed(() => Math.max(0, (filteredChapters.value.length - tocEnd.value) * TOC_ROW_H))
+
 const currentTitle = computed(() => chapter.value?.title || toc.value?.title || titleHint || '阅读')
 
 const canPrev = computed(() => !!chapter.value && chapter.value.prev > 0)
@@ -103,9 +122,14 @@ function toast(msg: string) {
 }
 
 function persistPrefs() {
-  localStorage.setItem('bs.fontSize', String(fontSize.value))
-  localStorage.setItem('bs.lineHeight', String(lineHeight.value))
-  localStorage.setItem('bs.theme', theme.value)
+  // 隐私模式 / 存储被禁时 setItem 会抛：阅读偏好存不上不该打断阅读
+  try {
+    localStorage.setItem('bs.fontSize', String(fontSize.value))
+    localStorage.setItem('bs.lineHeight', String(lineHeight.value))
+    localStorage.setItem('bs.theme', theme.value)
+  } catch {
+    /* ignore */
+  }
 }
 
 function scrollPct() {
@@ -171,6 +195,30 @@ async function loadToc(forceIdx = 0) {
   }
 }
 
+function syncTocViewport() {
+  const el = tocListEl.value
+  if (!el) return
+  tocViewportH.value = el.clientHeight || tocViewportH.value
+  tocScrollTop.value = el.scrollTop
+}
+
+function onTocScroll() {
+  const el = tocListEl.value
+  if (el) tocScrollTop.value = el.scrollTop
+}
+
+function scrollTocToActive(center = false) {
+  const i = filteredChapters.value.findIndex((c) => c.idx === activeIdx.value)
+  if (i < 0) return
+  void nextTick(() => {
+    const el = tocListEl.value
+    if (!el) return
+    const offset = center ? (el.clientHeight - TOC_ROW_H) / 2 : TOC_ROW_H
+    el.scrollTop = Math.max(0, i * TOC_ROW_H - offset)
+    tocScrollTop.value = el.scrollTop
+  })
+}
+
 // 打不开时别让用户回首页重新打一遍书名：带上书名直接跳搜索页自动搜。
 function searchElsewhere() {
   const q = (titleHint || toc.value?.title || '').trim()
@@ -197,7 +245,7 @@ async function openChapter(idx: number) {
     }
     scheduleProgress()
     // 目录里当前章滚进可视区
-    document.querySelector('.toc-item.active')?.scrollIntoView({ block: 'nearest' })
+    scrollTocToActive()
   } catch (e: any) {
     chapterErr.value = e?.message || '这一章没取到'
   } finally {
@@ -295,7 +343,8 @@ function onKey(ev: KeyboardEvent) {
   if (ev.key === 'ArrowLeft') go((chapter.value?.prev || 0) - 0 || activeIdx.value - 1)
   // 已经是最后一章就别再去请求 idx+1，那只会换回一个 400/404 的红字
   else if (ev.key === 'ArrowRight' && canNext.value) go(chapter.value!.next)
-  else if (ev.key === 'Escape') tocOpen.value = false
+  // 目录抽屉只在没有弹窗开着时响应 Esc：弹窗（下载框之类）叠在阅读器上时，Esc 属于它
+  else if (ev.key === 'Escape' && !hasDialogEsc()) tocOpen.value = false
 }
 
 onMounted(() => {
@@ -331,12 +380,30 @@ function onUnload() {
 
 onBeforeUnmount(() => {
   onUnload()
+  // 进度保存的 debounce 还挂着就立即落一次，别丢最后一次滚动位置
+  if (saveTimer) window.clearTimeout(saveTimer)
   window.removeEventListener('keydown', onKey)
   window.removeEventListener('beforeunload', onUnload)
+  document.body.style.overflow = ''
+})
+
+watch(filter, () => {
+  tocScrollTop.value = 0
+  if (tocListEl.value) tocListEl.value.scrollTop = 0
 })
 
 watch(tocOpen, (open) => {
-  if (open) nextTick(() => document.querySelector('.toc-item.active')?.scrollIntoView({ block: 'center' }))
+  if (open) {
+    void nextTick(() => {
+      syncTocViewport()
+      scrollTocToActive(true)
+    })
+  }
+  // 移动端（≤860px）目录才是全屏抽屉，那时候才锁 body 防滚动穿透；
+  // 桌面端目录是内嵌侧栏，正文本来就不在 body 上滚，不能跟着锁
+  if (window.matchMedia('(max-width: 860px)').matches) {
+    document.body.style.overflow = open ? 'hidden' : ''
+  }
 })
 
 function back() {
@@ -382,9 +449,10 @@ function back() {
         </div>
         <div v-if="loadingToc" class="toc-hint">正在拉目录…</div>
         <div v-else-if="errMsg" class="toc-hint err">{{ errMsg }}</div>
-        <div v-else class="toc-list">
+        <div v-else ref="tocListEl" class="toc-list" @scroll.passive="onTocScroll">
+          <div :style="{ height: `${tocPadTop}px` }" />
           <button
-            v-for="c in filteredChapters"
+            v-for="c in tocRows"
             :key="c.idx"
             class="toc-item"
             :class="{ active: c.idx === activeIdx }"
@@ -394,6 +462,7 @@ function back() {
             <span class="toc-idx num">{{ c.idx }}</span>
             <span class="toc-title">{{ c.title }}</span>
           </button>
+          <div :style="{ height: `${tocPadBottom}px` }" />
           <div v-if="!filteredChapters.length" class="toc-hint">没有匹配的章节</div>
         </div>
       </aside>
@@ -658,6 +727,8 @@ function back() {
 
 .toc-item {
   width: 100%;
+  height: 33px;
+  box-sizing: border-box;
   display: flex;
   gap: var(--sp-2);
   align-items: baseline;

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -38,6 +39,24 @@ func (s *Server) checkQuota(w http.ResponseWriter, r *http.Request, userID int64
 		return false
 	}
 	return true
+}
+
+// createJobLimited 是配额的权威闸门：把「数今天的任务」和「插入新任务」放进
+// 同一事务（store.CreateJobLimited），并发请求没有 check-then-create 的窗口。
+// checkQuota 仍保留做干活之前的前置报错；真被抢完名额时在这里翻成 429。
+func (s *Server) createJobLimited(w http.ResponseWriter, r *http.Request, userID int64, jobType string, limit int, label string, payload any) (int64, bool) {
+	id, err := s.st.CreateJobLimited(r.Context(), jobType, userID, payload, limit, quotaSince(time.Now()))
+	if err == nil {
+		return id, true
+	}
+	if errors.Is(err, store.ErrQuotaExceeded) {
+		used, _ := s.st.CountJobsSince(r.Context(), userID, jobType, quotaSince(time.Now()))
+		writeErr(w, r, http.StatusTooManyRequests, "QUOTA_EXCEEDED",
+			"今天的"+label+"次数已用完（"+itoa(used)+"/"+itoa(limit)+"），明天再来；管理员可调 LOOKSAVER_DAILY_"+quotaEnvSuffix(jobType)+"_LIMIT")
+		return 0, false
+	}
+	writeErr(w, r, http.StatusInternalServerError, "DB_ERROR", "创建任务失败")
+	return 0, false
 }
 
 // dailyUsage 给设置页展示用：每个账号今天的用量。

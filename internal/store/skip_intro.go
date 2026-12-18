@@ -36,7 +36,7 @@ func (s *Store) SetSkipByMedia(ctx context.Context, userID int64, mediaID string
 // SkipByMedia 读跳过设置。不在库里就返回零值——播放器按「不跳」处理。
 func (s *Store) SkipByMedia(ctx context.Context, userID int64, mediaID string) (SkipMarks, error) {
 	var m SkipMarks
-	err := s.db.QueryRowContext(ctx,
+	err := s.rdb.QueryRowContext(ctx,
 		`SELECT skip_intro, skip_outro FROM library_item WHERE user_id = ? AND source_key = ?`,
 		userID, "media:"+strings.TrimSpace(mediaID)).Scan(&m.Intro, &m.Outro)
 	if errors.Is(err, sql.ErrNoRows) {

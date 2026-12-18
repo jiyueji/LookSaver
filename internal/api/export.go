@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -86,14 +87,13 @@ func (s *Server) handleExportCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	jobID, err := s.st.CreateJob(r.Context(), store.JobTypeExport, claims.UserID,
+	jobID, ok := s.createJobLimited(w, r, claims.UserID, store.JobTypeExport, s.cfg.DailyExportLimit, "导出",
 		store.ExportPayload{BookSourceID: req.BookSourceID, Format: format})
-	if err != nil {
-		writeErr(w, r, http.StatusInternalServerError, "DB_ERROR", "创建导出任务失败")
+	if !ok {
 		return
 	}
 
-	go s.runExport(jobID, claims.UserID, ref, format)
+	s.safeGo("export", jobID, func() { s.runExport(jobID, claims.UserID, ref, format) })
 	writeJSON(w, http.StatusAccepted, exportResp{JobID: jobID, Status: "queued", Format: format})
 }
 
@@ -136,13 +136,12 @@ func (s *Server) handleExportFromSource(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	jobID, err := s.st.CreateJob(r.Context(), store.JobTypeExport, claims.UserID,
+	jobID, ok := s.createJobLimited(w, r, claims.UserID, store.JobTypeExport, s.cfg.DailyExportLimit, "导出",
 		store.ExportPayload{BookSourceID: ref.BookSourceID, Format: format})
-	if err != nil {
-		writeErr(w, r, http.StatusInternalServerError, "DB_ERROR", "创建导出任务失败")
+	if !ok {
 		return
 	}
-	go s.runExport(jobID, claims.UserID, ref, format)
+	s.safeGo("export", jobID, func() { s.runExport(jobID, claims.UserID, ref, format) })
 	writeJSON(w, http.StatusAccepted, exportResp{JobID: jobID, Status: "queued", Format: format})
 }
 
@@ -350,55 +349,88 @@ func (s *Server) runExport(jobID, userID int64, ref store.BookSourceRef, format 
 	var mu sync.Mutex
 	var done int
 
-	idxCh := make(chan int)
+	// 带缓冲：即使所有 worker 都因为异常退出，主 goroutine 也不会永远卡在发送上。
+	// 章节总数上限一万，缓冲这些下标的内存开销可以忽略。
+	idxCh := make(chan int, len(chapters))
 	var wg sync.WaitGroup
 	for w := 0; w < exportWorkers; w++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			// 兜底：worker 循环本身出问题时只让这个 worker 退出；缓冲通道保证
+			// 生产者仍能走完，最后按实际抓到的章节收尾或失败。
+			defer func() {
+				if r := recover(); r != nil {
+					slog.Error("导出 worker panic", "job", jobID,
+						"panic", r, "stack", string(debug.Stack()))
+				}
+			}()
 			for i := range idxCh {
-				ch := chapters[i]
-				if body, hit, err := s.st.GetChapterContent(ctx, ref.BookSourceID, ch.Idx); err == nil && hit {
+				// 每章单独 recover：一章的规则/引擎 panic 不能带走整个 worker，
+				// 否则六章连续 panic 就能让任务永久停在 running。
+				func() {
+					defer func() {
+						if r := recover(); r != nil {
+							slog.Error("导出章节 panic", "job", jobID, "chapter", i,
+								"panic", r, "stack", string(debug.Stack()))
+							mu.Lock()
+							failed++
+							done++
+							mu.Unlock()
+						}
+					}()
+					ch := chapters[i]
+					if body, hit, err := s.st.GetChapterContent(ctx, ref.BookSourceID, ch.Idx); err == nil && hit {
+						mu.Lock()
+						bodies[i], cached[i], done = body, true, done+1
+						mu.Unlock()
+						return
+					}
+					cctx, cancel := context.WithTimeout(ctx, exportChapterTTL)
+					body, err := engine.Content(cctx, &src, ch.URL)
+					cancel()
+					body = cleanContent(body)
+					if err != nil || body == "" {
+						mu.Lock()
+						failed++
+						done++
+						mu.Unlock()
+						return
+					}
+					_ = s.st.SaveChapterContent(ctx, ref.BookSourceID, ch.Idx, body)
 					mu.Lock()
-					bodies[i], cached[i], done = body, true, done+1
+					bodies[i], done = body, done+1
 					mu.Unlock()
-					continue
-				}
-				cctx, cancel := context.WithTimeout(ctx, exportChapterTTL)
-				body, err := engine.Content(cctx, &src, ch.URL)
-				cancel()
-				body = cleanContent(body)
-				if err != nil || body == "" {
-					mu.Lock()
-					failed++
-					done++
-					mu.Unlock()
-					continue
-				}
-				_ = s.st.SaveChapterContent(ctx, ref.BookSourceID, ch.Idx, body)
-				mu.Lock()
-				bodies[i], done = body, done+1
-				mu.Unlock()
+				}()
 			}
 		}()
 	}
 
-	// 进度写库不要太勤：每 2% 或每秒一次足够，避免把 SQLite 写满
+	// 进度写库不要太勤：每 2% 或每秒一次足够，避免把 SQLite 写满。
+	// 退出条件不能只看 done>=n：worker 全灭时 done 可能到不了 n；
+	// 没有这条 stop 通道，这个 goroutine 会每 900ms 醒一次直到进程重启。
+	tickerStop := make(chan struct{})
+	defer close(tickerStop)
 	go func() {
 		last := -1
 		tick := time.NewTicker(900 * time.Millisecond)
 		defer tick.Stop()
-		for range tick.C {
-			mu.Lock()
-			d, n := done, len(chapters)
-			mu.Unlock()
-			if d >= n {
+		for {
+			select {
+			case <-tickerStop:
 				return
-			}
-			p := 5 + d*90/n
-			if p != last {
-				last = p
-				_ = s.st.UpdateJob(ctx, jobID, "running", p, "", "")
+			case <-tick.C:
+				mu.Lock()
+				d, n := done, len(chapters)
+				mu.Unlock()
+				if d >= n {
+					return
+				}
+				p := 5 + d*90/n
+				if p != last {
+					last = p
+					_ = s.st.UpdateJob(ctx, jobID, "running", p, "", "")
+				}
 			}
 		}
 	}()
@@ -408,6 +440,13 @@ func (s *Server) runExport(jobID, userID int64, ref store.BookSourceRef, format 
 	}
 	close(idxCh)
 	wg.Wait()
+
+	// 正常路径每章只会让 done 加一次。done 少说明有 worker 在章节外异常退出，
+	// 这时不能拿剩下的正文拼一个「成功」文件，直接失败让用户重试。
+	if done < len(chapters) {
+		fail("WORKER_LOST", "导出线程异常退出，请重试")
+		return
+	}
 
 	if done == 0 {
 		fail("EMPTY", "一章都没抓下来，源站可能整站不可用")

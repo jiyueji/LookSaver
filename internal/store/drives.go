@@ -41,7 +41,7 @@ func (s *Store) UpsertDrive(ctx context.Context, userID int64, driveType, nickna
 		return 0, err
 	}
 	var id int64
-	if err := s.db.QueryRowContext(ctx,
+	if err := s.rdb.QueryRowContext(ctx,
 		`SELECT id FROM drive_accounts WHERE owner_user_id = ? AND drive_type = ?`, userID, driveType).Scan(&id); err != nil {
 		return 0, err
 	}
@@ -49,7 +49,7 @@ func (s *Store) UpsertDrive(ctx context.Context, userID int64, driveType, nickna
 }
 
 func (s *Store) ListDrives(ctx context.Context, userID int64) ([]DriveRow, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT id, owner_user_id, drive_type, COALESCE(nickname,''), cookie_enc,
 		       COALESCE(quota_used,0), COALESCE(quota_total,0), status,
 		       COALESCE(created_at,0), COALESCE(checked_at,0)
@@ -80,7 +80,7 @@ func (s *Store) ListDrives(ctx context.Context, userID int64) ([]DriveRow, error
 func (s *Store) GetDrive(ctx context.Context, userID, id int64) (DriveRow, error) {
 	var d DriveRow
 	var created, checked int64
-	err := s.db.QueryRowContext(ctx, `
+	err := s.rdb.QueryRowContext(ctx, `
 		SELECT id, owner_user_id, drive_type, COALESCE(nickname,''), cookie_enc,
 		       COALESCE(quota_used,0), COALESCE(quota_total,0), status,
 		       COALESCE(created_at,0), COALESCE(checked_at,0)

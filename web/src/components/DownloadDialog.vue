@@ -1,15 +1,20 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted } from 'vue'
+import { pushDialogEsc } from '../lib/dialogEsc'
 
 const props = defineProps<{ title?: string }>()
 const emit = defineEmits<{ (e: 'close'): void; (e: 'pick', format: 'txt' | 'epub'): void }>()
 
-// Esc 关掉：这是一个打断式的小窗，用户多半想「算了」而不是找关闭按钮
-function onKey(e: KeyboardEvent) {
-  if (e.key === 'Escape') emit('close')
-}
-onMounted(() => window.addEventListener('keydown', onKey))
-onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
+// Esc 关掉：这是一个打断式的小窗，用户多半想「算了」而不是找关闭按钮。
+// 走全局弹窗栈，只关最上层，不把底下开着的弹窗一起带走
+let popEsc: (() => void) | null = null
+onMounted(() => {
+  popEsc = pushDialogEsc(() => emit('close'))
+})
+onBeforeUnmount(() => {
+  popEsc?.()
+  popEsc = null
+})
 </script>
 
 <template>

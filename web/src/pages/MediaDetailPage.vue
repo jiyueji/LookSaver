@@ -24,6 +24,7 @@ import {
 import { toastError, toastInfo, toastSuccess } from '../lib/toast'
 import { parseLrc, type LyricLine } from '../lib/lrc'
 import LyricView from '../components/LyricView.vue'
+import { migrateLegacy, userKey } from '../lib/userKey'
 import { canTransfer, driveLabel, platformOf, shareCopyText } from '../utils/shareLink'
 
 const route = useRoute()
@@ -227,6 +228,7 @@ const dl = ref<MediaDownloadJob | null>(null)
 const dlBusy = ref(false)
 const transferOpen = ref(false)
 let dlTimer = 0
+let dlFails = 0
 
 const kindLabel = computed(() => {
   switch (item.value?.kind) {
@@ -252,7 +254,12 @@ function applyItem(it: MediaItem) {
   editionIdx.value = live >= 0 ? live : 0
 }
 
+/** 换作品竞态守卫：快速切换详情时两个 load 并发，先发出的慢响应后回来
+ *  会把页面覆盖成上一个作品。只有最新一次 load 才允许写状态。 */
+let loadSeq = 0
+
 async function load() {
+  const seq = ++loadSeq
   loading.value = true
   error.value = ''
   speeds.value = {}
@@ -260,16 +267,24 @@ async function load() {
   speedBusy.value = false
   const id = String(route.params.id)
   try {
-    applyItem(await mediaDetail(id, true))
+    const fresh = await mediaDetail(id, true)
+    if (seq !== loadSeq) return
+    applyItem(fresh)
   } catch (e: any) {
+    if (seq !== loadSeq) return
     // 搜索结果只在内存缓存里活一小时，刷新或直接开链接会取不到。
     // 有上次的关键词就再搜一遍把缓存填回来，用户不该看到“没有这个作品”。
-    const q = String(route.query.q || sessionStorage.getItem('looksaver.lastq') || '')
+    // lastq 按账号分家：B 账号不该拿 A 账号的关键词去自动重搜。
+    migrateLegacy('looksaver.lastq')
+    const q = String(route.query.q || sessionStorage.getItem(userKey('looksaver.lastq')) || '')
     let recovered = false
     if (q) {
       try {
         await mediaSearch(q)
-        applyItem(await mediaDetail(id, true))
+        if (seq !== loadSeq) return
+        const fresh = await mediaDetail(id, true)
+        if (seq !== loadSeq) return
+        applyItem(fresh)
         recovered = true
       } catch {
         /* 还是不行就按失败处理 */
@@ -277,8 +292,9 @@ async function load() {
     }
     if (!recovered) error.value = e?.message || '取不到这部作品'
   } finally {
-    loading.value = false
+    if (seq === loadSeq) loading.value = false
   }
+  if (seq !== loadSeq) return
   if (route.query.open === 'download' && item.value) focusDownload()
   // 从搜索点「在线听」进来：落地就放，不用再找一次按钮
   if (route.query.listen === '1' && isMusic.value && episodes.value.length) {
@@ -478,6 +494,7 @@ async function startDownload(pack = false) {
       pack ? list : undefined
     )
     dl.value = job
+    dlFails = 0
     pollDownload()
   } catch (e: any) {
     toastError(e?.message || '排不上这个下载任务')
@@ -486,14 +503,15 @@ async function startDownload(pack = false) {
   }
 }
 
-/** 任务在服务器上跑，1.2 秒问一次就够；失败别死循环 */
-function pollDownload() {
+/** 任务在服务器上跑，1.2 秒问一次就够；连续失败就退避并停下，别死循环 */
+function pollDownload(delay = 1200) {
   window.clearTimeout(dlTimer)
   dlTimer = window.setTimeout(async () => {
     const cur = dl.value
     if (!cur) return
     try {
       const j = await fetchMediaDownload(cur.jobId)
+      dlFails = 0
       dl.value = { ...cur, ...j }
       if (j.status === 'done') {
         toastSuccess('下好了，点「保存到本机」拿到文件')
@@ -505,9 +523,14 @@ function pollDownload() {
       }
       pollDownload()
     } catch {
-      pollDownload()
+      dlFails++
+      if (dlFails >= 3) {
+        toastError('下载进度暂时查不到，去「任务」里看结果吧')
+        return
+      }
+      pollDownload(Math.min(8000, 1200 * 2 ** dlFails))
     }
-  }, 1200)
+  }, delay)
 }
 
 /** 大文件不能走 blob 再存，直接让浏览器跟着签名地址流式下 */
@@ -714,7 +737,11 @@ onBeforeUnmount(() => {
           :key="g.ed.id + '-' + g.idx"
           class="line"
           :class="{ on: g.members.includes(editionIdx) }"
+          role="button"
+          tabindex="0"
+          :aria-pressed="g.members.includes(editionIdx)"
           @click="editionIdx = g.idx"
+          @keydown.enter="editionIdx = g.idx"
         >
           <span class="idx num">{{ g.no }}</span>
           <div class="line-body">
@@ -1172,6 +1199,11 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
+.line:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 .line.on {
   border-color: var(--accent);
   background: var(--accent-soft);
@@ -1302,7 +1334,7 @@ onBeforeUnmount(() => {
   gap: var(--sp-4);
   height: 74px;
   padding: 0 var(--sp-5);
-  background: rgba(255, 255, 255, 0.94);
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
   backdrop-filter: blur(14px) saturate(1.4);
   border-top: 1px solid var(--line);
   box-shadow: 0 -8px 28px rgba(24, 32, 30, 0.08);
@@ -1355,7 +1387,7 @@ onBeforeUnmount(() => {
   height: 14px;
   padding: 2px 3px;
   border-radius: 5px;
-  background: rgba(255, 255, 255, 0.92);
+  background: var(--surface);
   box-shadow: 0 1px 4px rgba(24, 32, 30, 0.18);
 }
 
@@ -1431,7 +1463,7 @@ onBeforeUnmount(() => {
   padding: 14px 18px 8px;
   border: 1px solid var(--line);
   border-radius: 16px;
-  background: rgba(255, 255, 255, 0.98);
+  background: color-mix(in srgb, var(--surface) 98%, transparent);
   backdrop-filter: blur(16px) saturate(1.4);
   box-shadow: 0 18px 48px rgba(24, 32, 30, 0.16);
   animation: lrcin 180ms ease;

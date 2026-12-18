@@ -34,7 +34,12 @@ func isUniqueViolation(err error) bool {
 }
 
 type Store struct {
+	// db 只负责写。SQLite 同一时刻只能有一个写者，把写连接固定成 1 条，
+	// 让 busy_timeout 在应用层之外兜底，避免并发写互相撞 SQLITE_BUSY。
 	db *sql.DB
+	// rdb 只负责读。WAL 下读不阻塞写、写也不阻塞读，多开几条读连接，
+	// 搜索、任务列表和播放进度就不会全挤在写事务后面排队。
+	rdb *sql.DB
 	// 上次清理 probe_logs 的时间（unix 秒）。探测一次就写一行，全量探测
 	// 2265 条就是 2265 行，不清理这个表只涨不跌；它也没人读，留着只是占盘。
 	probePrunedAt atomic.Int64
@@ -62,16 +67,37 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	// SQLite 只支持单写者，先串行化连接换取稳定；上量后切 PostgreSQL。
+	// SQLite 只支持单写者；写连接固定成 1 条，读走单独的连接池。
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 	if err := db.Ping(); err != nil {
+		_ = db.Close()
 		return nil, err
 	}
-	return &Store{db: db}, nil
+
+	// query_only 让读连接连误写都做不了；WAL 已经保证读到的是已提交快照。
+	rdb, err := sql.Open("sqlite", dsn+"&_pragma=query_only(1)")
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	rdb.SetMaxOpenConns(6)
+	rdb.SetMaxIdleConns(6)
+	if err := rdb.Ping(); err != nil {
+		_ = rdb.Close()
+		_ = db.Close()
+		return nil, err
+	}
+	return &Store{db: db, rdb: rdb}, nil
 }
 
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) Close() error {
+	err := s.rdb.Close()
+	if e := s.db.Close(); err == nil {
+		err = e
+	}
+	return err
+}
 
 // Migrate 按文件名顺序执行 migrations/*.sql，已执行过的文件记录在 schema_migrations。
 // 0002 起有 ALTER TABLE，重复执行会报错，所以必须有这张记账表。
@@ -84,7 +110,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 	}
 
 	applied := map[string]bool{}
-	rows, err := s.db.QueryContext(ctx, `SELECT name FROM schema_migrations`)
+	rows, err := s.rdb.QueryContext(ctx, `SELECT name FROM schema_migrations`)
 	if err != nil {
 		return err
 	}
@@ -165,7 +191,7 @@ func splitStatements(sqlText string) []string {
 
 func (s *Store) CountUsers(ctx context.Context) (int, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(1) FROM users`).Scan(&n)
+	err := s.rdb.QueryRowContext(ctx, `SELECT COUNT(1) FROM users`).Scan(&n)
 	return n, err
 }
 
@@ -186,14 +212,14 @@ func (s *Store) CreateUser(ctx context.Context, username, hash, role string) (*U
 }
 
 func (s *Store) UserByUsername(ctx context.Context, username string) (*User, error) {
-	row := s.db.QueryRowContext(ctx,
+	row := s.rdb.QueryRowContext(ctx,
 		`SELECT id, username, password_hash, role, status, token_ver, created_at FROM users WHERE username = ?`, username)
 	return scanUser(row)
 }
 
 // ListUsers 按 id 升序列出账号，供 CLI 查看（不含密码哈希的使用场景也一并返回，调用方自行忽略）。
 func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := s.rdb.QueryContext(ctx,
 		`SELECT id, username, password_hash, role, status, token_ver, created_at FROM users ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -214,7 +240,7 @@ func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 }
 
 // SetPassword 改密码。返回 ErrNotFound 表示账号不存在。
-// 顺带吊销该用户所有未过期的 refresh token——改密码的语义就是"把别处的登录踢下线"。
+// 顺带把 token_ver +1——改密码的语义就是"把别处的登录踢下线"。
 func (s *Store) SetPassword(ctx context.Context, username, hash string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -232,10 +258,6 @@ func (s *Store) SetPassword(ctx context.Context, username, hash string) error {
 	}
 	if n == 0 {
 		return ErrNotFound
-	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE refresh_tokens SET revoked = 1 WHERE user_id = (SELECT id FROM users WHERE username = ?)`, username); err != nil {
-		return err
 	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE users SET token_ver = token_ver + 1 WHERE username = ?`, username); err != nil {
@@ -262,7 +284,7 @@ func (s *Store) SetStatus(ctx context.Context, username, status string) error {
 }
 
 func (s *Store) UserByID(ctx context.Context, id int64) (*User, error) {
-	row := s.db.QueryRowContext(ctx,
+	row := s.rdb.QueryRowContext(ctx,
 		`SELECT id, username, password_hash, role, status, token_ver, created_at FROM users WHERE id = ?`, id)
 	return scanUser(row)
 }
@@ -281,9 +303,6 @@ func (s *Store) SetPasswordByID(ctx context.Context, id int64, hash string) erro
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE refresh_tokens SET revoked = 1 WHERE user_id = ?`, id); err != nil {
-		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE users SET token_ver = token_ver + 1 WHERE id = ?`, id); err != nil {
 		return err
@@ -319,25 +338,17 @@ func (s *Store) UpdateUser(ctx context.Context, id int64, role, status *string) 
 	return nil
 }
 
-// DeleteUser 删号，同时吊销该账号的 refresh token。不级联删他的书架/任务：
+// DeleteUser 删号。不级联删他的书架/任务：
 // 那些是数据不是权限，误删一次就找不回来了。
 func (s *Store) DeleteUser(ctx context.Context, id int64) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `UPDATE refresh_tokens SET revoked = 1 WHERE user_id = ?`, id); err != nil {
-		return err
-	}
-	res, err := tx.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, id)
+	res, err := s.db.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, id)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
 	}
-	return tx.Commit()
+	return nil
 }
 
 func (s *Store) TouchLogin(ctx context.Context, id int64) {

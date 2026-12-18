@@ -104,7 +104,9 @@ func (s *Server) handleExportUpload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	mime := contentTypeOf(payload.Format)
-	go s.runUpload(jobID, claims.UserID, d, in.Dir, path, fileName, mime, fi.Size(), title)
+	s.safeGo("upload", jobID, func() {
+		s.runUpload(jobID, claims.UserID, d, in.Dir, path, fileName, mime, fi.Size(), title)
+	})
 
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"jobId": jobID, "status": "queued", "fileName": fileName, "fileSize": fi.Size(), "dir": in.Dir,

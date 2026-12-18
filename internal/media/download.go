@@ -460,9 +460,20 @@ func decryptAES128(data, key, iv []byte) ([]byte, error) {
 	copy(ivb, iv)
 	out := make([]byte, len(data))
 	cipher.NewCBCDecrypter(block, ivb).CryptBlocks(out, data)
-	// 去 PKCS#7 填充
+	// 去 PKCS#7 填充。实践里大量采集站的分段本来就没填（明文恰是 16 的倍数），
+	// 无条件按末字节剥会把末字节落在 1..16 的段随机截尾（约 6%/段，表现为花屏）。
+	// 只有「最后 n 字节全部等于 n」这个合法填充形状才剥。
 	if n := int(out[len(out)-1]); n > 0 && n <= aes.BlockSize && n <= len(out) {
-		out = out[:len(out)-n]
+		valid := true
+		for _, b := range out[len(out)-n:] {
+			if int(b) != n {
+				valid = false
+				break
+			}
+		}
+		if valid {
+			out = out[:len(out)-n]
+		}
 	}
 	return out, nil
 }

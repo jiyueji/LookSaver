@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import AppButton from '../components/AppButton.vue'
 import DirPicker from '../components/DirPicker.vue'
+import { useJobPolling } from '../composables/useJobPolling'
 import { cleanPath } from '../utils/drivePath'
 import { driveLabel, platformOf, TRANSFERABLE } from '../utils/shareLink'
 import { toastError, toastSuccess } from '../lib/toast'
@@ -60,15 +61,20 @@ const job = ref<TransferJob | null>(null)
 const preview = ref<{ title: string; total: number; items: ShareItem[] } | null>(null)
 const picked = ref<string[]>([])
 const previewing = ref(false)
-let timer: number | undefined
+const poller = useJobPolling(async () => {
+  if (!job.value) return 'stop'
+  try {
+    const j = await fetchTransfer(job.value.jobId)
+    job.value = j
+    return j.status === 'done' || j.status === 'failed' ? 'done' : 'continue'
+  } catch {
+    error.value = '查询转存进度失败，请去任务页看结果'
+    return 'stop'
+  }
+}, 1200)
 
 const current = computed(() => drives.value.find((d) => d.id === driveId.value) || drives.value[0] || null)
 const usable = computed(() => drives.value.filter((d) => d.status !== 'expired'))
-
-function stopPolling() {
-  if (timer) window.clearInterval(timer)
-  timer = undefined
-}
 
 async function load() {
   loading.value = true
@@ -247,16 +253,7 @@ async function transfer() {
       fids: preview.value ? picked.value : []
     })
     job.value = { jobId: r.jobId, status: 'queued', progress: 0 }
-    stopPolling()
-    timer = window.setInterval(async () => {
-      try {
-        const j = await fetchTransfer(r.jobId)
-        job.value = j
-        if (j.status === 'done' || j.status === 'failed') stopPolling()
-      } catch {
-        stopPolling()
-      }
-    }, 1200)
+    poller.start()
   } catch (e: any) {
     error.value = e?.message || '转存失败'
   } finally {
@@ -284,9 +281,14 @@ function ago(ts?: number) {
   return `${Math.floor(diff / 86400)} 天前`
 }
 
-watch(driveId, (v) => localStorage.setItem('bs.driveId', v ? String(v) : ''))
+watch(driveId, (v) => {
+  try {
+    localStorage.setItem('bs.driveId', v ? String(v) : '')
+  } catch {
+    /* ignore */
+  }
+})
 onMounted(() => void load())
-onBeforeUnmount(stopPolling)
 </script>
 
 <template>

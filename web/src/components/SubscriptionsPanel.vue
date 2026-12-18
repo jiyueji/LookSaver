@@ -94,7 +94,7 @@ async function toggle(s: MediaSubscription) {
   }
 }
 
-async function setInterval(s: MediaSubscription, days: number) {
+async function changeInterval(s: MediaSubscription, days: number) {
   try {
     await patchSubscription(s.id, { intervalDays: days })
     await load()
@@ -161,7 +161,7 @@ onMounted(load)
               class="iv"
               :value="s.intervalDays"
               title="刷新间隔"
-              @change="setInterval(s, Number(($event.target as HTMLSelectElement).value))"
+              @change="changeInterval(s, Number(($event.target as HTMLSelectElement).value))"
             >
               <option v-for="d in intervals" :key="d" :value="d">每 {{ d }} 天</option>
             </select>

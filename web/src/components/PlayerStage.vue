@@ -303,7 +303,11 @@ function setVolume(v: number) {
     el.volume = volume.value
     el.muted = muted.value
   }
-  localStorage.setItem('looksaver.volume', String(volume.value))
+  try {
+    localStorage.setItem('looksaver.volume', String(volume.value))
+  } catch {
+    /* 隐私模式存不上不影响本次播放 */
+  }
 }
 
 function onVolInput(e: Event) {

@@ -33,7 +33,7 @@ import {
   type PlaylistRow
 } from '../api/client'
 import { toastError, toastSuccess, toastInfo } from '../lib/toast'
-import { parseLrc, type LyricLine } from '../lib/lrc'
+import { activeLine, parseLrc, type LyricLine } from '../lib/lrc'
 
 const router = useRouter()
 
@@ -65,13 +65,21 @@ const repeat = ref<RepeatMode>((localStorage.getItem('looksaver.musicRepeat') as
 
 function toggleShuffle() {
   shuffle.value = !shuffle.value
-  localStorage.setItem('looksaver.musicShuffle', shuffle.value ? '1' : '0')
+  try {
+    localStorage.setItem('looksaver.musicShuffle', shuffle.value ? '1' : '0')
+  } catch {
+    /* 隐私模式存不上也不影响这一轮播放 */
+  }
 }
 
 function cycleRepeat() {
   const order: RepeatMode[] = ['all', 'one', 'off']
   repeat.value = order[(order.indexOf(repeat.value) + 1) % order.length]
-  localStorage.setItem('looksaver.musicRepeat', repeat.value)
+  try {
+    localStorage.setItem('looksaver.musicRepeat', repeat.value)
+  } catch {
+    /* ignore */
+  }
 }
 
 const repeatLabel = computed(() => ({ all: '列表循环', one: '单曲循环', off: '不循环' })[repeat.value])
@@ -291,8 +299,7 @@ async function play(it: LibraryItem) {
     cur.value = 0
     dur.value = 0
     syncSession(it, p.title || it.title)
-    // 歌词面板开着的时候换歌，跟着换成新歌的歌词
-    if (lrcOpen.value) void loadLyric(it.id)
+    // 歌词随 playingId 的 watch 自动换新歌，这里不用再管
     const el = audioRef.value
     if (el) {
       el.src = p.url
@@ -303,12 +310,15 @@ async function play(it: LibraryItem) {
           playing.value = false
           // 自动播放被浏览器拦下时，等用户下一次点页面再补播
           const retry = () => {
-            document.removeEventListener('pointerdown', retry)
-            el.play().then(
+            detachAutoplayRetry()
+            void el.play().then(
               () => (playing.value = true),
               () => {}
             )
           }
+          // 重叠的 play() 可能各自失败，先把上一次的监听摘掉，避免旧句柄永远留在 document 上
+          detachAutoplayRetry()
+          autoplayRetry = retry
           document.addEventListener('pointerdown', retry)
         }
       )
@@ -320,6 +330,16 @@ async function play(it: LibraryItem) {
 }
 
 /* ---------- 系统媒体控制：锁屏 / 耳机线控 / 键盘媒体键 ---------- */
+
+/** 自动播放补播的监听句柄：用户没再点页面就切走时，卸载里要能摘掉它 */
+let autoplayRetry: (() => void) | null = null
+
+function detachAutoplayRetry() {
+  if (autoplayRetry) {
+    document.removeEventListener('pointerdown', autoplayRetry)
+    autoplayRetry = null
+  }
+}
 
 function syncSession(it: LibraryItem, title: string) {
   if (!('mediaSession' in navigator)) return
@@ -378,28 +398,71 @@ onMounted(() => {
 
 /* ---------- 歌词 ---------- */
 
+// 每次取词递增。异步返回后只有序号仍是最新、且还是这首歌，才允许写状态；
+// 否则快速切歌时旧请求会把新歌的歌词覆盖掉。
+let lyricSeq = 0
+
 async function loadLyric(id: number) {
+  const seq = ++lyricSeq
   lrcLoading.value = true
   lrcLines.value = []
   try {
     const r = await libraryLyric(id, 1)
+    if (seq !== lyricSeq || playingId.value !== id) return
     lrcLines.value = parseLrc(r.lrc || '')
   } catch {
-    // 没歌词不是错误，面板里给一句提示就行
+    // 没歌词不是错误，行内条直接收掉、弹窗里给一句提示就行
+    if (seq !== lyricSeq || playingId.value !== id) return
     lrcLines.value = []
   } finally {
-    lrcLoading.value = false
+    if (seq === lyricSeq) lrcLoading.value = false
   }
 }
 
-async function openLyric() {
-  if (!audioUrl.value || !playingId.value) {
-    toastInfo('先点一首歌开始放吧')
-    return
-  }
-  lrcOpen.value = true
-  await loadLyric(playingId.value)
+// 歌词跟着播放走：起了歌就取词，行内那一条才有东西可显示
+watch(playingId, (id) => {
+  if (id) void loadLyric(id)
+})
+
+const lrcIdx = computed(() => activeLine(lrcLines.value, cur.value))
+const lrcCurText = computed(() => {
+  const i = lrcIdx.value
+  const t = i >= 0 ? lrcLines.value[i]?.text : ''
+  return t || '♪'
+})
+const lrcNextText = computed(() => lrcLines.value[lrcIdx.value + 1]?.text || '')
+/** 行内条什么时候出现：有歌在放，且正在取词或已有词句；真没歌词就整条不占地方 */
+const lrcStripShow = computed(
+  () => !!audioUrl.value && (lrcLoading.value || lrcLines.value.length > 0)
+)
+
+/** 打开完整歌词时，如果上次取词失败/为空，顺手重试一次；同一首歌不会再触发 watch。 */
+function retryLyricIfNeeded() {
+  const id = playingId.value
+  if (id && !lrcLoading.value && lrcLines.value.length === 0) void loadLyric(id)
 }
+
+/** 点行内那一条（或「词」按钮）弹出完整歌词 */
+function openFullLyric() {
+  retryLyricIfNeeded()
+  lrcOpen.value = true
+}
+
+function toggleLyric() {
+  if (!lrcOpen.value) {
+    if (!audioUrl.value || !playingId.value) {
+      toastInfo('先点一首歌开始放吧')
+      return
+    }
+    retryLyricIfNeeded()
+  }
+  lrcOpen.value = !lrcOpen.value
+}
+
+// 播放条都收了（直链失效之类）还开着歌词弹窗会很怪，顺手一起关
+watch(audioUrl, (v) => {
+  if (!v) lrcOpen.value = false
+})
 
 function seekByLyric(t: number) {
   const el = audioRef.value
@@ -640,7 +703,29 @@ async function doImport() {
 }
 
 onBeforeUnmount(() => {
+  detachAutoplayRetry()
   audioRef.value?.pause()
+  // 拔掉硬件媒体键的挂钩：不清理的话，离开音仓后耳机线控还会调进
+  // 已卸载组件的闭包（audioRef 已空，无害但脏，锁屏控件也还挂着）
+  if ('mediaSession' in navigator) {
+    const ms = navigator.mediaSession
+    const actions: MediaSessionAction[] = [
+      'play',
+      'pause',
+      'previoustrack',
+      'nexttrack',
+      'seekbackward',
+      'seekforward',
+      'seekto'
+    ]
+    for (const a of actions) {
+      try {
+        ms.setActionHandler(a, null)
+      } catch {
+        /* ignore */
+      }
+    }
+  }
 })
 
 void loadAll()
@@ -880,12 +965,34 @@ void loadAll()
     </div>
   </div>
 
-  <!-- 歌词 -->
+  <!-- 歌词条：贴在播放条上沿的一行，当前句 + 下一句；点这一行弹出完整歌词 -->
+  <Transition name="lrcrow">
+    <button
+      v-if="lrcStripShow"
+      class="lrc-strip"
+      type="button"
+      title="点开完整歌词"
+      @click="openFullLyric"
+    >
+      <span class="mark" :class="{ sing: playing }" aria-hidden="true">♪</span>
+      <Transition name="lrcstep" mode="out-in">
+        <span v-if="lrcLoading" key="loading" class="pair">
+          <span class="cur loading">正在取歌词…</span>
+        </span>
+        <span v-else :key="lrcIdx" class="pair">
+          <span class="cur">{{ lrcCurText }}</span>
+          <span v-if="lrcNextText" class="nxt">{{ lrcNextText }}</span>
+        </span>
+      </Transition>
+    </button>
+  </Transition>
+
+  <!-- 完整歌词：点行内那一条或「词」按钮才弹出来 -->
   <AppDialog
     v-if="lrcOpen"
     :title="`歌词 · ${playingTitle || '未在播放'}`"
     subtitle="点任意一句跳过去"
-    :width="520"
+    :width="560"
     @close="lrcOpen = false"
   >
     <p v-if="lrcLoading" class="lrc-tip">正在取歌词…</p>
@@ -893,7 +1000,7 @@ void loadAll()
       v-else
       :lines="lrcLines"
       :cur="cur"
-      :height="360"
+      :height="380"
       placeholder="这首歌没有歌词，或者源站还没收录"
       @seek="seekByLyric"
     />
@@ -964,7 +1071,15 @@ void loadAll()
       <span class="tm num">{{ fmtTime(dur) }}</span>
     </div>
 
-    <button class="lrc-btn" type="button" :class="{ on: lrcOpen }" @click="openLyric">词</button>
+    <button
+      class="lrc-btn"
+      type="button"
+      :class="{ on: lrcOpen }"
+      :title="lrcOpen ? '收起歌词' : '看歌词'"
+      @click="toggleLyric"
+    >
+      词
+    </button>
 
     <div class="vol">
       <button class="ic sm" type="button" :title="volume ? '静音' : '取消静音'" @click="toggleMute">
@@ -1305,7 +1420,7 @@ td.ops .op + .op {
   gap: var(--sp-4);
   height: 74px;
   padding: 0 var(--sp-5);
-  background: rgba(255, 255, 255, 0.92);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
   backdrop-filter: blur(14px) saturate(1.4);
   border-top: 1px solid var(--line);
   box-shadow: 0 -8px 28px rgba(24, 32, 30, 0.08);
@@ -1363,7 +1478,7 @@ td.ops .op + .op {
   height: 14px;
   padding: 2px 3px;
   border-radius: 5px;
-  background: rgba(255, 255, 255, 0.92);
+  background: var(--surface);
   box-shadow: 0 1px 4px rgba(24, 32, 30, 0.18);
 }
 
@@ -1425,6 +1540,124 @@ td.ops .op + .op {
   border-color: var(--accent);
   background: var(--accent-soft);
   color: var(--accent);
+}
+
+/* 歌词条：贴在播放条上沿的一行，和播放条同一套底色边框，视觉上是一体的 */
+.lrc-strip {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 74px;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: 34px;
+  padding: 0 var(--sp-5);
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: blur(14px) saturate(1.4);
+  font-family: inherit;
+  font-size: var(--fz-body-s);
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.lrc-strip:hover .cur {
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.mark {
+  flex: none;
+  color: var(--ink-3);
+  font-size: 12px;
+  transition: color 200ms ease;
+}
+
+.mark.sing {
+  color: var(--accent);
+}
+
+.pair {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-3);
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* 当前句：站主导，可收缩出省略号；下一句：弱一点跟在后面 */
+.cur {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.cur.loading {
+  color: var(--ink-3);
+  font-weight: 400;
+}
+
+.nxt {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink-3);
+}
+
+.nxt::before {
+  content: '·';
+  margin-right: var(--sp-2);
+  color: var(--line);
+}
+
+/* 换句：旧句上滑出、新句下缘进，一点卡拉 OK 的意思 */
+.lrcstep-enter-active,
+.lrcstep-leave-active {
+  transition:
+    opacity 150ms ease,
+    transform 150ms ease;
+}
+
+.lrcstep-enter-from {
+  opacity: 0;
+  transform: translateY(7px);
+}
+
+.lrcstep-leave-to {
+  opacity: 0;
+  transform: translateY(-7px);
+}
+
+/* 歌词条随播放条一起从底部滑入滑出 */
+.lrcrow-enter-active,
+.lrcrow-leave-active {
+  transition:
+    opacity 220ms ease,
+    transform 220ms ease;
+}
+
+.lrcrow-enter-from,
+.lrcrow-leave-to {
+  opacity: 0;
+  transform: translateY(100%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lrcstep-enter-active,
+  .lrcstep-leave-active,
+  .lrcrow-enter-active,
+  .lrcrow-leave-active {
+    transition: none;
+  }
 }
 
 .lrc-tip {
@@ -1594,6 +1827,16 @@ td.ops .op + .op {
   .player {
     gap: var(--sp-2);
     padding: 0 var(--sp-3);
+  }
+
+  /* 歌词条跟着播放条用同一套左右留白，窄屏别比播放条缩得还慢 */
+  .lrc-strip {
+    padding: 0 var(--sp-3);
+  }
+
+  /* 窄屏一句都未必放得下：只留当前句，下一句藏进弹窗里看 */
+  .nxt {
+    display: none;
   }
 
   .cover,

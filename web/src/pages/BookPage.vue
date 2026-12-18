@@ -1,18 +1,40 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppButton from '../components/AppButton.vue'
 import DownloadDialog from '../components/DownloadDialog.vue'
 import TransferDialog from '../components/TransferDialog.vue'
-import { imgUrl, downloadExport, createExportFromSource, fetchExport, type SearchBook } from '../api/client'
+import { imgUrl, downloadExport, createExportFromSource, fetchExport, fetchSearchBook, type SearchBook } from '../api/client'
 import { getCachedBook } from '../lib/bookStore'
 import { toastError, toastSuccess } from '../lib/toast'
 import { canTransfer, driveOf, shareCopyText } from '../utils/shareLink'
 
 const route = useRoute()
 const router = useRouter()
-const key = String(route.params.key || '')
-const book = computed<SearchBook | null>(() => getCachedBook(key))
+const key = computed(() => String(route.params.key || ''))
+// 先用本机缓存秒开；缓存没有（换设备/清过 localStorage）再回查服务端最近搜索结果。
+const book = ref<SearchBook | null>(null)
+const bookLoading = ref(true)
+
+async function loadBook() {
+  bookLoading.value = true
+  const cached = getCachedBook(key.value)
+  if (cached) {
+    book.value = cached
+    bookLoading.value = false
+    return
+  }
+  try {
+    book.value = await fetchSearchBook(key.value)
+  } catch {
+    book.value = null
+  } finally {
+    bookLoading.value = false
+  }
+}
+
+onMounted(loadBook)
+watch(key, () => void loadBook())
 
 const coverBroken = ref(false)
 const downloadFor = ref<SearchBook | null>(null)
@@ -47,6 +69,12 @@ function readSource(s: SearchBook['sources'][number]) {
   })
 }
 
+let pollToken = 0
+onBeforeUnmount(() => {
+  // 离开详情页时让还在跑的导出轮询下一轮直接退出
+  pollToken++
+})
+
 async function pickFormat(fmt: 'txt' | 'epub') {
   const b = downloadFor.value
   downloadFor.value = null
@@ -67,9 +95,11 @@ async function pickFormat(fmt: 'txt' | 'epub') {
     })
     toastSuccess(`《${b.title}》开始导出（任务 #${job.jobId}），好了会自动下载`)
     // 导出是后台任务：这里轮询到 done 再落盘，别让用户去任务页盯着
+    const token = ++pollToken
     const started = Date.now()
-    while (Date.now() - started < 20 * 60 * 1000) {
+    while (Date.now() - started < 20 * 60 * 1000 && token === pollToken) {
       await sleep(2500)
+      if (token !== pollToken) return
       const j = await fetchExport(job.jobId)
       if (j.status === 'done') {
         await downloadExport(job.jobId, j.fileName || `${b.title}.${fmt}`)
@@ -114,8 +144,12 @@ function openOriginal() {
   <div class="detail">
     <button class="back" type="button" @click="router.back()">← 返回</button>
 
-    <div v-if="!book" class="missing">
-      <p>找不到这本书的详情（换过浏览器或清过缓存）。</p>
+    <div v-if="bookLoading" class="missing">
+      <p>正在找这本书的详情…</p>
+    </div>
+
+    <div v-else-if="!book" class="missing">
+      <p>找不到这本书的详情（可能超过了最近 300 本的缓存范围）。</p>
       <AppButton @click="router.push({ name: 'search' })">回找书页重新搜一次</AppButton>
     </div>
 

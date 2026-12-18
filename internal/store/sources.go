@@ -48,7 +48,7 @@ type SourceRow struct {
 	Probe7dOK    int       `json:"probe7dOk"`
 	Probe7dTotal int       `json:"probe7dTotal"`
 	CreatedAt    time.Time `json:"createdAt"`
-	Meta           string     `json:"-"`
+	Meta         string    `json:"-"`
 }
 
 // SourceFilter 控制列表查询。
@@ -76,15 +76,29 @@ type SourceStats struct {
 const sourceTypeLegado = "legado"
 
 // UpsertSources 以 (type, url) 为幂等键：重复导入只更新规则，不重置用户的启用开关。
+//
+// 分批提交：一次导入两千多条源时，单个大事务能把唯一的连接占住好几秒，
+// 期间搜索 SSE、播放进度上报全在排队。500 条一批，批次之间让别人写得进。
+// 幂等键保证了中断后重导不会有副作用，所以批次化不破坏正确性。
 func (s *Store) UpsertSources(ctx context.Context, inputs []SourceInput) (ImportResult, error) {
 	var res ImportResult
-	if len(inputs) == 0 {
-		return res, nil
+	const batch = 500
+	for start := 0; start < len(inputs); start += batch {
+		end := start + batch
+		if end > len(inputs) {
+			end = len(inputs)
+		}
+		if err := s.upsertSourceBatch(ctx, inputs[start:end], &res); err != nil {
+			return res, err
+		}
 	}
+	return res, nil
+}
 
+func (s *Store) upsertSourceBatch(ctx context.Context, inputs []SourceInput, res *ImportResult) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return res, err
+		return err
 	}
 	defer func() { _ = tx.Rollback() }()
 
@@ -112,7 +126,7 @@ func (s *Store) UpsertSources(ctx context.Context, inputs []SourceInput) (Import
 					in.Group, in.Tier, in.Meta, in.Config, in.Weight, id)
 			}
 			if updateErr != nil {
-				return res, updateErr
+				return updateErr
 			}
 			res.Updated++
 		case errors.Is(err, sql.ErrNoRows):
@@ -126,17 +140,14 @@ func (s *Store) UpsertSources(ctx context.Context, inputs []SourceInput) (Import
 					res.Skipped++
 					continue
 				}
-				return res, err
+				return err
 			}
 			res.Inserted++
 		default:
-			return res, err
+			return err
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return res, err
-	}
-	return res, nil
+	return tx.Commit()
 }
 
 func (s *Store) ListSources(ctx context.Context, f SourceFilter) ([]SourceRow, int, error) {
@@ -164,7 +175,7 @@ func (s *Store) ListSources(ctx context.Context, f SourceFilter) ([]SourceRow, i
 	cond := strings.Join(where, " AND ")
 
 	var total int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(1) FROM sources WHERE `+cond, args...).Scan(&total); err != nil {
+	if err := s.rdb.QueryRowContext(ctx, `SELECT COUNT(1) FROM sources WHERE `+cond, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 
@@ -174,7 +185,7 @@ func (s *Store) ListSources(ctx context.Context, f SourceFilter) ([]SourceRow, i
 	// 网络抖动带偏。两个相关子查询各走 idx_probe(source_id, created_at)，
 	// 每页 50 行不会有明显开销。
 	since7d := time.Now().Add(-probeLogRetention).Unix()
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name, url, group_name, tier, enabled,
+	rows, err := s.rdb.QueryContext(ctx, `SELECT id, name, url, group_name, tier, enabled,
 			probe_status, probe_latency_ms, last_probe_at, created_at, rule_meta,
 			rule_status, rule_hits, rule_error, rule_keyword, rule_tested_at,
 			(SELECT COUNT(1) FROM probe_logs pl WHERE pl.source_id = sources.id AND pl.created_at >= ?) AS p7_total,
@@ -222,7 +233,7 @@ func (s *Store) ListSources(ctx context.Context, f SourceFilter) ([]SourceRow, i
 func (s *Store) SourceStats(ctx context.Context) (SourceStats, error) {
 	st := SourceStats{ByTier: map[string]int{}, ByStatus: map[string]int{}, ByRule: map[string]int{}}
 
-	err := s.db.QueryRowContext(ctx,
+	err := s.rdb.QueryRowContext(ctx,
 		`SELECT COUNT(1), COALESCE(SUM(enabled), 0),
 		        COALESCE(SUM(CASE WHEN probe_status <> 'unprobed' THEN 1 ELSE 0 END), 0),
 		        COALESCE(SUM(CASE WHEN probe_status = 'ok' THEN 1 ELSE 0 END), 0),
@@ -234,7 +245,7 @@ func (s *Store) SourceStats(ctx context.Context) (SourceStats, error) {
 		return st, err
 	}
 
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := s.rdb.QueryContext(ctx,
 		`SELECT tier, COUNT(1) FROM sources WHERE type = ? GROUP BY tier`, sourceTypeLegado)
 	if err != nil {
 		return st, err
@@ -253,7 +264,7 @@ func (s *Store) SourceStats(ctx context.Context) (SourceStats, error) {
 	}
 	rows.Close()
 
-	statusRows, err := s.db.QueryContext(ctx,
+	statusRows, err := s.rdb.QueryContext(ctx,
 		`SELECT probe_status, COUNT(1) FROM sources WHERE type = ? GROUP BY probe_status`, sourceTypeLegado)
 	if err != nil {
 		return st, err
@@ -273,7 +284,7 @@ func (s *Store) SourceStats(ctx context.Context) (SourceStats, error) {
 	}
 	statusRows.Close()
 
-	ruleRows, err := s.db.QueryContext(ctx,
+	ruleRows, err := s.rdb.QueryContext(ctx,
 		`SELECT rule_status, COUNT(1) FROM sources WHERE type = ? GROUP BY rule_status`, sourceTypeLegado)
 	if err != nil {
 		return st, err
@@ -337,8 +348,8 @@ type SearchSource struct {
 //  3. 最后统一 `LIMIT limit OFFSET offset`：offset 由 API 层每轮递增，
 //     让长尾源也有机会上场（以前固定 offset=0，两千多条源里永远只跑前 24 条）。
 //
-// 返回的 total 是符合条件（启用 + 可用层级）的源总数，前端拿它显示
-// 「已查 24 / 2265 条源」，用户才知道边界在哪，而不是以为全网都没有。
+// 返回的 total 是符合条件（启用 + 可用层级 + 未被探测判死）的源总数，前端拿它显示
+// 「已查 16 / 2265 条源」，用户才知道边界在哪，而不是以为全网都没有。
 func (s *Store) SearchSources(ctx context.Context, limit, offset int) ([]SearchSource, int, error) {
 	if limit <= 0 {
 		limit = 20
@@ -351,9 +362,10 @@ func (s *Store) SearchSources(ctx context.Context, limit, offset int) ([]SearchS
 	}
 
 	var total int
-	if err := s.db.QueryRowContext(ctx, `
+	if err := s.rdb.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM sources
-		WHERE type = ? AND enabled = 1 AND tier IN ('l1', 'l2_js', 'needs_js')`,
+		WHERE type = ? AND enabled = 1 AND tier IN ('l1', 'l2_js', 'needs_js')
+		  AND COALESCE(probe_status, '') NOT IN ('blocked', 'unreachable')`,
 		sourceTypeLegado).Scan(&total); err != nil {
 		return nil, 0, err
 	}
@@ -363,10 +375,11 @@ func (s *Store) SearchSources(ctx context.Context, limit, offset int) ([]SearchS
 	// 偏移超过池子就绕回开头，别出现「第 30 次搜索一条源都不跑」
 	offset %= total
 
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT id, name, url, COALESCE(config, ''), COALESCE(weight, 0), COALESCE(probe_status, '')
 		FROM sources
 		WHERE type = ? AND enabled = 1 AND tier IN ('l1', 'l2_js', 'needs_js')
+		  AND COALESCE(probe_status, '') NOT IN ('blocked', 'unreachable')
 		ORDER BY
 			CASE WHEN COALESCE(hits, 0) > 0 THEN 0 ELSE 1 END,
 			CASE COALESCE(probe_status, '')
@@ -375,7 +388,6 @@ func (s *Store) SearchSources(ctx context.Context, limit, offset int) ([]SearchS
 				WHEN '' THEN 1
 				ELSE 2
 			END,
-			CASE when COALESCE(hits, 0) > 0 THEN 0 ELSE 1 END,
 			COALESCE(hits, 0) DESC,
 			CASE tier WHEN 'l1' THEN 0 ELSE 1 END,
 			COALESCE(weight, 0) DESC,
@@ -415,7 +427,7 @@ func (s *Store) RecordSourceHit(ctx context.Context, ids []int64) error {
 
 // GetSourceConfig 按 id 取一条源的原始配置，供单源调试用。
 func (s *Store) GetSourceConfig(ctx context.Context, id int64) (name, url, config string, err error) {
-	row := s.db.QueryRowContext(ctx,
+	row := s.rdb.QueryRowContext(ctx,
 		`SELECT name, url, COALESCE(config, '') FROM sources WHERE id = ? AND type = ?`, id, sourceTypeLegado)
 	switch err = row.Scan(&name, &url, &config); {
 	case errors.Is(err, sql.ErrNoRows):
@@ -477,7 +489,7 @@ func (s *Store) RuleCheckTargets(ctx context.Context, ids []int64, limit int) ([
 		LIMIT ?`
 	args = append(args, limit)
 
-	rows, err := s.db.QueryContext(ctx, q, args...)
+	rows, err := s.rdb.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -497,7 +509,7 @@ func (s *Store) RuleCheckTargets(ctx context.Context, ids []int64, limit int) ([
 // RuleCheckRemaining 统计还有多少条可执行源没做过体检（l1 与 l2_js）。
 func (s *Store) RuleCheckRemaining(ctx context.Context) (int, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx,
+	err := s.rdb.QueryRowContext(ctx,
 		`SELECT COUNT(1) FROM sources WHERE type = ? AND tier IN ('l1', 'l2_js', 'needs_js') AND COALESCE(rule_status, '') = ''`,
 		sourceTypeLegado).Scan(&n)
 	return n, err
@@ -559,7 +571,7 @@ func (s *Store) ProbeTargets(ctx context.Context, ids []int64) ([]ProbeTarget, e
 	// 每次点都重探同一批前 200 条，后面的一直轮不到。
 	q += ` ORDER BY (last_probe_at IS NULL) DESC, last_probe_at ASC, id ASC`
 
-	rows, err := s.db.QueryContext(ctx, q, args...)
+	rows, err := s.rdb.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}

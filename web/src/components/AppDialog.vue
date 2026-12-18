@@ -3,6 +3,7 @@
 //
 // 用 Teleport 挂到 body：页面里那些带 transform 的容器不会把 fixed 定位带偏。
 import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { pushDialogEsc } from '../lib/dialogEsc'
 
 const props = withDefaults(
   defineProps<{
@@ -21,13 +22,40 @@ const emit = defineEmits<{ close: [] }>()
 const panelEl = ref<HTMLElement | null>(null)
 let prevOverflow = ''
 let prevFocus: HTMLElement | null = null
+let popEsc: (() => void) | null = null
 
-function onKey(e: KeyboardEvent) {
-  if (e.key === 'Escape') emit('close')
+/** Tab 困在弹窗里（焦点陷阱）：不然键盘用户会 Tab 到被遮罩盖住的页面上，
+ *  屏幕阅读器也一样迷路——这是 WAI-ARIA 对 modal 的基本要求。 */
+function onTab(e: KeyboardEvent) {
+  if (e.key !== 'Tab') return
+  const panel = panelEl.value
+  if (!panel) return
+  const focusables = Array.from(
+    panel.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    )
+  ).filter((el) => el.offsetParent !== null || el === document.activeElement)
+  if (!focusables.length) {
+    e.preventDefault()
+    panel.focus()
+    return
+  }
+  const first = focusables[0]
+  const last = focusables[focusables.length - 1]
+  const active = document.activeElement as HTMLElement | null
+  if (e.shiftKey && (active === first || !panel.contains(active))) {
+    e.preventDefault()
+    last.focus()
+  } else if (!e.shiftKey && (active === last || !panel.contains(active))) {
+    e.preventDefault()
+    first.focus()
+  }
 }
 
 onMounted(() => {
-  window.addEventListener('keydown', onKey)
+  // Esc 只关最上层：弹窗可能叠着开（确认框压在表单上），一次 Esc 连锅端会丢用户输入
+  popEsc = pushDialogEsc(() => emit('close'))
+  window.addEventListener('keydown', onTab)
   // 锁背景滚动：手机上在弹窗里滑到底，页面不会跟着一起滚
   prevFocus = document.activeElement as HTMLElement | null
   prevOverflow = document.body.style.overflow
@@ -35,7 +63,9 @@ onMounted(() => {
   panelEl.value?.focus()
 })
 onBeforeUnmount(() => {
-  window.removeEventListener('keydown', onKey)
+  popEsc?.()
+  popEsc = null
+  window.removeEventListener('keydown', onTab)
   document.body.style.overflow = prevOverflow
   prevFocus?.focus?.()
 })

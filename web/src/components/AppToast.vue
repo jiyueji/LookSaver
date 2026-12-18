@@ -25,7 +25,8 @@ function mark(kind: string) {
   position: fixed;
   top: calc(var(--nav-h) + var(--sp-3));
   right: var(--sp-6);
-  z-index: 90;
+  /* 弹窗遮罩是 90：toast 必须压过它，否则弹窗里操作失败时提示被遮罩盖糊 */
+  z-index: 130;
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);

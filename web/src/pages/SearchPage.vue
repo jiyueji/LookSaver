@@ -39,7 +39,6 @@ const lastQueried = ref('')
 const status = ref<'idle' | 'loading' | 'done' | 'error'>('idle')
 const error = ref('')
 const notice = ref('')
-const elapsed = ref(0)
 
 /* 书籍那一腿 */
 const books = ref<SearchBook[]>([])
@@ -109,7 +108,11 @@ const STRICT_KEY = 'looksaver.strictTitle'
 const strict = ref(localStorage.getItem(STRICT_KEY) !== '0')
 function toggleStrict() {
   strict.value = !strict.value
-  localStorage.setItem(STRICT_KEY, strict.value ? '1' : '0')
+  try {
+    localStorage.setItem(STRICT_KEY, strict.value ? '1' : '0')
+  } catch {
+    /* 隐私模式：这一轮照样生效，只是记不住 */
+  }
   // 收紧只影响本地展示，不必再等一轮源；放宽要拿回被服务端挡掉的书，才重搜
   if (!strict.value && status.value !== 'idle' && q.value) run()
 }
@@ -1314,7 +1317,6 @@ async function run(keyword?: string, opts: { fromRoute?: boolean } = {}) {
   renderLimit.value = 60
   notice.value = ''
   error.value = ''
-  elapsed.value = 0
 
   mediaItems.value = []
   mediaSources.value = []
@@ -1366,10 +1368,10 @@ async function run(keyword?: string, opts: { fromRoute?: boolean } = {}) {
           mediaSources.value = m.sources ?? []
           mediaElapsed.value = m.elapsedMs ?? 0
           mediaErr.value = m.error ?? ''
-          if (m.items?.length) sessionStorage.setItem('looksaver.lastq', kw)
+          // lastq 按账号分家：B 账号不该拿 A 账号的关键词去自动重搜
+          if (m.items?.length) sessionStorage.setItem(userKey('looksaver.lastq'), kw)
         }
         if (name === 'done') {
-          elapsed.value = data.elapsedMs ?? 0
           slowLeft.value = 0
           if (data.tgChannels?.length) tgHits.value = data.tgChannels
           failed.value = data.failed ?? 0
@@ -1397,6 +1399,15 @@ async function run(keyword?: string, opts: { fromRoute?: boolean } = {}) {
  * URL 也不动，刷新或从详情页返回还能还原这一屏。 */
 function clearInput() {
   q.value = ''
+}
+
+/** 停止这一轮搜索：已回来的结果留着，一条都没回来就回到首页 */
+function cancelSearch() {
+  abort.value?.abort()
+  abort.value = null
+  slowLeft.value = 0
+  if (status.value !== 'loading') return
+  status.value = rows.value.length ? 'done' : 'idle'
 }
 
 /** 同一本书在多个源的命中收拢成一条；后到的批次只补空字段，不覆盖已有内容 */
@@ -1477,6 +1488,10 @@ watch(
   }
 )
 
+// 注意：SearchPage 被 App.vue 的 KeepAlive 缓存，切走页面只会走
+// onDeactivated、不会走这里的 onUnmounted——所以这段清理只在整站卸载时生效，
+// 是有意为之：搜索结果与导出的自动下载轮询在用户离开页面后继续跑完，
+// 回来时状态原样。别把「切走就停」的语义加进来，那会丢掉进行中的下载。
 onUnmounted(() => {
   abort.value?.abort()
   stopDownloadPoll()
@@ -1495,15 +1510,21 @@ onUnmounted(() => {
       </svg>
       <input
         v-model="q"
-        type="search"
+        type="text"
         placeholder="书名、片名、歌手"
         enterkeyhint="search"
         autocomplete="off"
       />
       <button v-if="q" class="clr" type="button" title="清空输入" @click="clearInput">✕</button>
-      <AppButton variant="primary" :disabled="status === 'loading'" @click="run()">
-        {{ status === 'loading' ? '搜索中…' : '搜索' }}
+      <AppButton
+        v-if="status === 'loading'"
+        variant="secondary"
+        title="停止这次搜索"
+        @click="cancelSearch"
+      >
+        停止
       </AppButton>
+      <AppButton v-else variant="primary" @click="run()">搜索</AppButton>
     </form>
 
     <div v-if="historyWords.length" class="chips recent">
@@ -1715,7 +1736,14 @@ onUnmounted(() => {
   <!-- 同名同资源聚成一张卡：频道、盘搜、采集站来的链接都收进「全部链接」 -->
   <div v-if="rows.length" class="list">
     <article v-for="r in visibleRows" :key="r.key" class="row" :class="catOf(r)">
-      <div class="cover" @click="openRowDetail(r)">
+      <div
+        class="cover"
+        role="button"
+        tabindex="0"
+        :aria-label="`打开 ${rowTitle(r)} 的详情`"
+        @click="openRowDetail(r)"
+        @keydown.enter="openRowDetail(r)"
+      >
         <img
           v-if="(r.type === 'media' ? r.item?.poster : r.book?.cover) && !broken.has(r.key)"
           :src="imgUrl((r.type === 'media' ? r.item?.poster : r.book?.cover) || '')"
@@ -1726,7 +1754,13 @@ onUnmounted(() => {
         <span v-else class="cover-ph">{{ rowTitle(r).slice(0, 4) }}</span>
       </div>
 
-      <div class="meta" @click="openRowDetail(r)">
+      <div
+        class="meta"
+        role="button"
+        tabindex="0"
+        @click="openRowDetail(r)"
+        @keydown.enter="openRowDetail(r)"
+      >
         <h3 class="t">
           {{ rowTitle(r) }}
           <span class="badge" :class="badgeOf(r).cls">{{ badgeOf(r).text }}</span>
@@ -2604,7 +2638,8 @@ onUnmounted(() => {
   padding: 9px 12px;
   font-size: var(--fz-caption);
   color: var(--warn);
-  background: #fbf3ee;
+  /* 跟着 --warn-soft 走，暗色模式下不再是亮色底 */
+  background: var(--warn-soft);
   border-radius: var(--r-6);
 }
 
@@ -2688,6 +2723,14 @@ onUnmounted(() => {
   border: 1px solid var(--line-2);
   cursor: pointer;
   flex: none;
+}
+
+/* 键盘可达（role=button）：焦点可见，但不占布局 */
+.cover:focus-visible,
+.meta:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--r-6);
 }
 
 /* 书是竖版（2:3），影视是横幅（16:9），音乐是正方 */
@@ -3069,8 +3112,8 @@ onUnmounted(() => {
 }
 
 .lsrc {
-  color: #5b4a86;
-  background: #f4f1fb;
+  color: var(--drive);
+  background: var(--drive-soft);
   border-radius: var(--r-6);
   padding: 0 6px;
   line-height: 18px;

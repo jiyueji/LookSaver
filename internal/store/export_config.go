@@ -25,7 +25,7 @@ type SourceDump struct {
 // ExportSourceConfigs 取全部书源（含未启用的）。config 为空的跳过：
 // 没有规则的源导出去也用不了。
 func (s *Store) ExportSourceConfigs(ctx context.Context) ([]SourceDump, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT id, name, COALESCE(url,''), COALESCE(group_name,''), COALESCE(tier,''), enabled, COALESCE(config,'')
 		FROM sources WHERE type = ? ORDER BY id ASC`, sourceTypeLegado)
 	if err != nil {
@@ -50,7 +50,7 @@ func (s *Store) ExportSourceConfigs(ctx context.Context) ([]SourceDump, error) {
 // CountSourceConfigs 给设置页显示「2302 条」，不把整份规则读进内存。
 func (s *Store) CountSourceConfigs(ctx context.Context) (int, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx,
+	err := s.rdb.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM sources WHERE type = ? AND COALESCE(config,'') <> ''`,
 		sourceTypeLegado).Scan(&n)
 	if errors.Is(err, sql.ErrNoRows) {

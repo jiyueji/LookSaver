@@ -151,6 +151,9 @@ cp .env.example .env      # 可以不填，密钥会自动生成
 docker compose up -d
 ```
 
+> compose 默认把容器映射到宿主机的 **8081**（和旧项目的 8080 错开），
+> 打开 `http://localhost:8081` 初始化管理员；想换端口就在 `.env` 里设 `LOOKSAVER_PORT`。
+
 或者直接从源码构建：
 
 ```bash
@@ -470,6 +473,7 @@ LookSaver/
 | `LOOKSAVER_DAILY_TRANSFER_LIMIT` | `0` | 每账号每日转存次数，`0` 不限 |
 | `LOOKSAVER_DAILY_MEDIA_LIMIT` | `0` | 每账号每日影音下载集数，`0` 不限 |
 | `LOOKSAVER_ALLOW_PRIVATE_SOURCES` | `false` | 允许源访问内网地址；接自建 Jellyfin / Navidrome 时打开 |
+| `LOOKSAVER_TRUSTED_PROXIES` | 空 | 可信反代网段（逗号分隔的 IP / CIDR）。只有直连方落在这些网段里时，登录限流才采信 `X-Forwarded-For`；留空只认 `RemoteAddr`，直连部署无法靠伪造该头绕过限流 |
 | `LOOKSAVER_DRIVE_MOCK` | `false` | 网盘转存走本地模拟实现，仅用于演示与测试 |
 | `LOOKSAVER_LOG_LEVEL` | `info` | `debug` / `info` / `warn` / `error` |
 | `LOOKSAVER_WEB_DIR` | 空 | 开发时指向磁盘前端目录；生产使用内嵌资源 |
@@ -577,6 +581,7 @@ node scripts/smoke.mjs
 - **不绕过付费墙或 DRM。** 只能访问你本人有权访问的内容；网易云登录只恢复账号自身权限。
 - **Cookie 加密存储。** 网盘与音乐登录态使用服务端密钥加密后落库，不上传到第三方。
 - **SSRF 防护。** 默认禁止源访问内网地址；确需连接自建媒体服务时显式开启。
+- **反代感知限流。** `X-Forwarded-For` 只在配置了 `LOOKSAVER_TRUSTED_PROXIES` 且直连方落在可信网段时才采信；公网部署请把反代所在网段配上，直连部署保持留空。
 - **权限分级。** 来源、网盘、用户管理仅管理员可改；普通用户的数据相互隔离。
 - **配额可调。** 多人使用时建议设置每日导出、转存、下载上限。
 

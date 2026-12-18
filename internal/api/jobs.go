@@ -60,6 +60,30 @@ func (s *Server) handleJobsList(w http.ResponseWriter, r *http.Request) {
 	}
 
 	items := make([]jobItem, 0, len(rows))
+	// 上传任务可能引用同一条导出任务，导出任务又可能指向同一本书；
+	// 一页 100 条任务时按 id 缓存，避免在单连接上把同一条 SQL 打几十遍。
+	refCache := make(map[int64]store.BookSourceRef)
+	jobCache := make(map[int64]store.JobRow)
+	getRef := func(id int64) (store.BookSourceRef, error) {
+		if ref, ok := refCache[id]; ok {
+			return ref, nil
+		}
+		ref, err := s.st.GetBookSourceRef(r.Context(), id)
+		if err == nil {
+			refCache[id] = ref
+		}
+		return ref, err
+	}
+	getJob := func(id int64) (store.JobRow, error) {
+		if j, ok := jobCache[id]; ok {
+			return j, nil
+		}
+		j, err := s.st.GetJob(r.Context(), id)
+		if err == nil {
+			jobCache[id] = j
+		}
+		return j, err
+	}
 	for _, j := range rows {
 		var payload store.ExportPayload
 		_ = json.Unmarshal([]byte(j.Payload), &payload)
@@ -118,10 +142,10 @@ func (s *Server) handleJobsList(w http.ResponseWriter, r *http.Request) {
 			if it.Title == "" && up.ExportJobID > 0 {
 				// 老任务的 payload 里没记书名（这几个字段是后加的），顺手反查一次导出任务：
 				// 导出结果串里没有 title，得从它的 payload 拿 bookSourceId 再查书。
-				if exp, err := s.st.GetJob(r.Context(), up.ExportJobID); err == nil {
+				if exp, err := getJob(up.ExportJobID); err == nil {
 					var ep store.ExportPayload
 					if json.Unmarshal([]byte(exp.Payload), &ep) == nil && ep.BookSourceID > 0 {
-						if ref, e := s.st.GetBookSourceRef(r.Context(), ep.BookSourceID); e == nil {
+						if ref, e := getRef(ep.BookSourceID); e == nil {
 							it.Title = ref.Title
 							it.BookSourceID = ep.BookSourceID
 						}
@@ -178,7 +202,7 @@ func (s *Server) handleJobsList(w http.ResponseWriter, r *http.Request) {
 			items = append(items, it)
 			continue
 		}
-		if ref, err := s.st.GetBookSourceRef(r.Context(), payload.BookSourceID); err == nil {
+		if ref, err := getRef(payload.BookSourceID); err == nil {
 			it.Title = ref.Title
 			if it.Chapters == 0 {
 				it.Chapters = ref.ChapterCount
@@ -282,12 +306,11 @@ func (s *Server) handleJobRetry(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, r, http.StatusInternalServerError, "DB_ERROR", "读取书籍记录失败")
 			return
 		}
-		jobID, err := s.st.CreateJob(r.Context(), store.JobTypeExport, claims.UserID, p)
-		if err != nil {
-			writeErr(w, r, http.StatusInternalServerError, "DB_ERROR", "创建导出任务失败")
+		jobID, ok := s.createJobLimited(w, r, claims.UserID, store.JobTypeExport, s.cfg.DailyExportLimit, "导出", p)
+		if !ok {
 			return
 		}
-		go s.runExport(jobID, claims.UserID, ref, p.Format)
+		s.safeGo("export", jobID, func() { s.runExport(jobID, claims.UserID, ref, p.Format) })
 		writeJSON(w, http.StatusAccepted, map[string]any{"jobId": jobID, "status": "queued"})
 
 	case store.JobTypeTransfer:
@@ -299,12 +322,11 @@ func (s *Server) handleJobRetry(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, r, http.StatusBadRequest, "BAD_PAYLOAD", "这条任务没有记下分享链接，去「分享库」里重新转一次")
 			return
 		}
-		jobID, err := s.st.CreateJob(r.Context(), store.JobTypeTransfer, claims.UserID, in)
-		if err != nil {
-			writeErr(w, r, http.StatusInternalServerError, "DB_ERROR", "创建转存任务失败")
+		jobID, ok := s.createJobLimited(w, r, claims.UserID, store.JobTypeTransfer, s.cfg.DailyTransferLimit, "转存", in)
+		if !ok {
 			return
 		}
-		go s.runTransfer(jobID, claims.UserID, in)
+		s.safeGo("transfer", jobID, func() { s.runTransfer(jobID, claims.UserID, in) })
 		writeJSON(w, http.StatusAccepted, map[string]any{"jobId": jobID, "status": "queued"})
 
 	case store.JobTypeUpload:
@@ -358,7 +380,9 @@ func (s *Server) handleJobRetry(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, r, http.StatusInternalServerError, "DB_ERROR", "创建上传任务失败")
 			return
 		}
-		go s.runUpload(jobID, claims.UserID, d, up.Dir, path, fileName, contentTypeOf(ep.Format), fi.Size(), title)
+		s.safeGo("upload", jobID, func() {
+			s.runUpload(jobID, claims.UserID, d, up.Dir, path, fileName, contentTypeOf(ep.Format), fi.Size(), title)
+		})
 		writeJSON(w, http.StatusAccepted, map[string]any{"jobId": jobID, "status": "queued"})
 
 	case store.JobTypeMedia:
@@ -382,12 +406,11 @@ func (s *Server) handleJobRetry(w http.ResponseWriter, r *http.Request) {
 			dl.Title, dl.EpTitle = ref.ItemTitle, ref.EpTitle
 			dl.Provider, dl.Quality = ref.Provider, ref.Quality
 		}
-		jobID, err := s.st.CreateJob(r.Context(), store.JobTypeMedia, claims.UserID, dl)
-		if err != nil {
-			writeErr(w, r, http.StatusInternalServerError, "DB_ERROR", "创建下载任务失败")
+		jobID, ok := s.createJobLimited(w, r, claims.UserID, store.JobTypeMedia, s.cfg.DailyMediaLimit, "下载", dl)
+		if !ok {
 			return
 		}
-		go s.runMediaDownload(jobID, claims.UserID, dl)
+		s.safeGo("mediadl", jobID, func() { s.runMediaDownload(jobID, claims.UserID, dl) })
 		writeJSON(w, http.StatusAccepted, map[string]any{
 			"jobId": jobID, "status": "queued", "pack": dl.Pack,
 		})

@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { createExport, downloadExport, fetchExport, type ExportJob } from '../api/client'
+import { useJobPolling } from '../composables/useJobPolling'
 
 const props = defineProps<{ bookSourceId: number; title: string }>()
 const emit = defineEmits<{ (e: 'close'): void }>()
@@ -11,7 +12,17 @@ const job = ref<ExportJob | null>(null)
 const format = ref<'txt' | 'epub'>('epub')
 const busy = ref(false)
 const errMsg = ref('')
-let timer: number | undefined
+const poller = useJobPolling(async () => {
+  if (!job.value) return 'stop'
+  try {
+    const j = await fetchExport(job.value.jobId)
+    job.value = j
+    return j.status === 'done' || j.status === 'failed' ? 'done' : 'continue'
+  } catch (e: any) {
+    errMsg.value = e?.message || '查询进度失败'
+    return 'stop'
+  }
+}, 1200)
 
 const pct = computed(() => (job.value?.progress ?? 0))
 const running = computed(() => job.value?.status === 'queued' || job.value?.status === 'running')
@@ -27,28 +38,13 @@ const costText = computed(() => {
   return ms < 60000 ? `${(ms / 1000).toFixed(0)} 秒` : `${(ms / 60000).toFixed(1)} 分钟`
 })
 
-function stopPolling() {
-  if (timer) window.clearInterval(timer)
-  timer = undefined
-}
-
 async function start() {
   if (busy.value || !props.bookSourceId) return
   busy.value = true
   errMsg.value = ''
   try {
     job.value = await createExport(props.bookSourceId, format.value)
-    stopPolling()
-    timer = window.setInterval(async () => {
-      try {
-        const j = await fetchExport(job.value!.jobId)
-        job.value = j
-        if (j.status === 'done' || j.status === 'failed') stopPolling()
-      } catch (e: any) {
-        stopPolling()
-        errMsg.value = e?.message || '查询进度失败'
-      }
-    }, 1200)
+    poller.start()
   } catch (e: any) {
     errMsg.value = e?.message || '发起导出失败'
   } finally {
@@ -64,8 +60,6 @@ async function save() {
     errMsg.value = e?.message || '下载失败'
   }
 }
-
-onBeforeUnmount(stopPolling)
 
 function gotoTasks() {
   emit('close')

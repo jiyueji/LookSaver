@@ -87,7 +87,7 @@ func (s *Store) CreateInvite(ctx context.Context, createdBy int64, expiresAt tim
 
 func (s *Store) InviteByCode(ctx context.Context, code string) (Invite, error) {
 	code = NormalizeInviteCode(code)
-	row := s.db.QueryRowContext(ctx, `SELECT `+inviteCols+` FROM invites WHERE code = ?`, code)
+	row := s.rdb.QueryRowContext(ctx, `SELECT `+inviteCols+` FROM invites WHERE code = ?`, code)
 	return scanInvite(row)
 }
 
@@ -115,7 +115,7 @@ func (s *Store) ListInvites(ctx context.Context, limit int) ([]Invite, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT `+inviteCols+` FROM invites
 		ORDER BY (used_by IS NOT NULL) ASC, id DESC
 		LIMIT ?`, limit)

@@ -1,6 +1,6 @@
 // 详情页要的数据在搜索那次响应里全都有（来源、网盘链接、简介、封面），
-// 但搜索结果本身是 SSE 流出来的，没有落库、也没有接口按 key 回查。
-// 所以搜完顺手把书塞进 localStorage，详情页按 key 取——刷新、从别的页面点进来都还在。
+// localStorage 只负责本机秒开；服务端还会按账号缓存最近 300 本，
+// 换设备/清缓存后 BookPage 会回查 /api/v1/book。
 import type { SearchBook } from '../api/client'
 import { migrateLegacy, userKey } from './userKey'
 

@@ -16,15 +16,17 @@ import (
 )
 
 const (
-	// 单次搜索最多并行跑多少条源。再多对结果增益很小，反而容易触发站点风控。
-	searchMaxSources = 24
+	// 单次搜索最多并行跑多少条源。首屏优先「快」：16 条源、8 并发刚好两轮，
+	// 再多对结果增益很小，反而容易让慢源把整页拖到预算上限。
+	searchMaxSources = 16
 	// deep=1 时的源数量：用户主动要求「再挖深一点」，可以接受更长的等待
-	searchDeepSources = 72
-	searchWorkers    = 8
-	searchPerSource  = 7 * time.Second
-	// 15s 是给「频道内关键词搜索」留的时间：书源 7s 并发跑，频道那边
-	// 每频道 7s、并发 4 个，两轮左右能收完，再留一点余量推最后一批卡。
-	searchBudget = 15 * time.Second
+	searchDeepSources = 64
+	searchWorkers     = 8
+	// 单源 5s 没返回就先放弃；正常源通常 1s 内就有响应，慢源留给 deep 模式。
+	searchPerSource = 5 * time.Second
+	// 12s 是首屏预算：书源两轮 10s，再给频道/盘搜留 2s 收尾。
+	// 仍找不到时用户会主动点「搜得更深」，而不是让普通搜索一直转圈。
+	searchBudget = 12 * time.Second
 )
 
 // bookHit 是聚合后的一本书：同一本书在多个源出现时收拢成一条。
@@ -102,7 +104,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 
 	// t 决定这次搜哪条腿：all（默认，书源+分享）、legado（只跑书源）、
 	// share（只查网盘分享库，本地索引秒回）、tg（只看电报抓来的分享）。
-	// 前端二级 tab 直接用这个参数，避免「只想看网盘」还要等 24 个书源超时。
+	// 前端二级 tab 直接用这个参数，避免「只想看网盘」还要等十几个书源超时。
 	mode := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("t")))
 	if mode == "" {
 		mode = "all"
@@ -123,9 +125,10 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		strict = true
 	}
 	needle := normalizeName(q)
+	claims := ClaimsFrom(r.Context())
 
-	// deep=1 是「就是找不到，再多跑一些」：源数翻三倍、预算放宽到 40 秒。
-	// 默认不这么干——绝大多数搜索 15 秒内就该出结果，慢反而伤体验。
+	// deep=1 是「就是找不到，再多跑一些」：源数翻四倍、预算放宽到 40 秒。
+	// 默认不这么干——绝大多数搜索 12 秒内就该出结果，慢反而伤体验。
 	deep := false
 	switch strings.ToLower(strings.TrimSpace(r.URL.Query().Get("deep"))) {
 	case "1", "true", "yes":
@@ -546,7 +549,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 
 	ticker := time.NewTicker(150 * time.Millisecond)
 	defer ticker.Stop()
-	// 3 秒还没跑完就主动说一句「还有 N 个源在查」。慢源超时是 7 秒，
+	// 3 秒还没跑完就主动说一句「还有 N 个源在查」。慢源超时是 5 秒，
 	// 不说的话用户看着转圈只能猜是卡住了。
 	slowNotified := false
 
@@ -626,11 +629,38 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		"panTried":    panTried,
 		"panTimedOut": panTried && !panGot,
 		"mode":        mode,
-		"strict":    strict,
-		"tgChannels": tgHits,
-		"elapsedMs": time.Since(start).Milliseconds(),
+		"strict":      strict,
+		"tgChannels":  tgHits,
+		"elapsedMs":   time.Since(start).Milliseconds(),
 	})
 	flusher.Flush()
+
+	// 搜索结果顺手按账号缓存一份，详情页深链/换设备时能按 key 回查。
+	// 写完 done 再异步落库：缓存失败不该影响这次搜索，也不该让用户多等。
+	if claims != nil && len(order) > 0 {
+		cached := make([]store.CachedSearchBook, 0, len(order))
+		for _, key := range order {
+			b, ok := agg[key]
+			if !ok {
+				continue
+			}
+			raw, err := json.Marshal(b)
+			if err != nil {
+				continue
+			}
+			cached = append(cached, store.CachedSearchBook{Key: key, Data: raw})
+		}
+		if len(cached) > 300 {
+			cached = cached[:300]
+		}
+		if len(cached) > 0 {
+			go func() {
+				cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer ccancel()
+				_ = s.st.CacheSearchBooks(cctx, claims.UserID, cached)
+			}()
+		}
+	}
 }
 
 // bookKey 归一化书名 + 作者，用来跨源合并同一本书。

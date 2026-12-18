@@ -109,12 +109,11 @@ func (s *Server) handleMediaDownloadCreate(w http.ResponseWriter, r *http.Reques
 		}
 		in.Title, in.EpTitle = refs[0].ItemTitle, refs[0].EpTitle
 		in.Provider, in.Quality = refs[0].Provider, refs[0].Quality
-		jobID, err := s.st.CreateJob(r.Context(), store.JobTypeMedia, claims.UserID, in)
-		if err != nil {
-			writeErr(w, r, http.StatusInternalServerError, "DB_ERROR", "创建下载任务失败")
+		jobID, ok := s.createJobLimited(w, r, claims.UserID, store.JobTypeMedia, s.cfg.DailyMediaLimit, "下载", in)
+		if !ok {
 			return
 		}
-		go s.runMediaDownload(jobID, claims.UserID, in)
+		s.safeGo("mediadl", jobID, func() { s.runMediaDownload(jobID, claims.UserID, in) })
 		writeJSON(w, http.StatusAccepted, mediaDownloadResp{
 			JobID: jobID, Status: "queued", Title: displayTitle(in),
 			Total: len(in.Episodes), Pack: in.Pack,
@@ -132,12 +131,11 @@ func (s *Server) handleMediaDownloadCreate(w http.ResponseWriter, r *http.Reques
 	in.Title, in.EpTitle = ref.ItemTitle, ref.EpTitle
 	in.Provider, in.Quality = ref.Provider, ref.Quality
 
-	jobID, err := s.st.CreateJob(r.Context(), store.JobTypeMedia, claims.UserID, in)
-	if err != nil {
-		writeErr(w, r, http.StatusInternalServerError, "DB_ERROR", "创建下载任务失败")
+	jobID, ok := s.createJobLimited(w, r, claims.UserID, store.JobTypeMedia, s.cfg.DailyMediaLimit, "下载", in)
+	if !ok {
 		return
 	}
-	go s.runMediaDownload(jobID, claims.UserID, in)
+	s.safeGo("mediadl", jobID, func() { s.runMediaDownload(jobID, claims.UserID, in) })
 
 	writeJSON(w, http.StatusAccepted, mediaDownloadResp{
 		JobID: jobID, Status: "queued", Title: displayTitle(in),
@@ -336,7 +334,7 @@ func (s *Server) runMediaDownload(jobID, userID int64, p mediaDownloadPayload) {
 		// 影库 / 音仓：地址在库里，跟作品缓存无关
 		got, err := s.lib.EntryRefs(ctx, userID, p.LibraryID, p.Episodes)
 		if err != nil {
-			s.failMediaDownload(ctx, jobID, err.Error())
+			s.failMediaDownload(jobID, err.Error())
 			return
 		}
 		refs = got
@@ -344,7 +342,7 @@ func (s *Server) runMediaDownload(jobID, userID int64, p mediaDownloadPayload) {
 		for _, idx := range eps {
 			ref, err := s.media.EpisodeRef(p.Item, p.Edition, idx)
 			if err != nil {
-				s.failMediaDownload(ctx, jobID, fmt.Sprintf("第 %d 集取不到：%s", idx, err.Error()))
+				s.failMediaDownload(jobID, fmt.Sprintf("第 %d 集取不到：%s", idx, err.Error()))
 				return
 			}
 			refs = append(refs, ref)
@@ -388,27 +386,27 @@ func (s *Server) runMediaDownload(jobID, userID int64, p mediaDownloadPayload) {
 	}
 	if err != nil {
 		_ = os.Remove(tmp)
-		s.failMediaDownload(ctx, jobID, err.Error())
+		s.failMediaDownload(jobID, err.Error())
 		return
 	}
 
 	path := s.mediaDownloadPath(jobID, ext)
 	if err := os.Rename(tmp, path); err != nil {
 		_ = os.Remove(tmp)
-		s.failMediaDownload(ctx, jobID, "保存文件失败："+err.Error())
+		s.failMediaDownload(jobID, "保存文件失败："+err.Error())
 		return
 	}
 	st, err := os.Stat(path)
 	if err != nil || st.Size() == 0 {
 		_ = os.Remove(path)
-		s.failMediaDownload(ctx, jobID, "下载到的内容不完整（源站可能返回了错误页）")
+		s.failMediaDownload(jobID, "下载到的内容不完整（源站可能返回了错误页）")
 		return
 	}
 	// 采集站偶尔不给 4xx，直接回一页 HTML。按「开头是不是 HTML」判比按体积判准：
 	// 体积阈值会把真正的短视频/试听片段当成坏文件删掉。
 	if isHTMLErrorPage(path) {
 		_ = os.Remove(path)
-		s.failMediaDownload(ctx, jobID, "源站返回的是网页而不是音视频文件，换一条线路试试")
+		s.failMediaDownload(jobID, "源站返回的是网页而不是音视频文件，换一条线路试试")
 		return
 	}
 
@@ -419,8 +417,12 @@ func (s *Server) runMediaDownload(jobID, userID int64, p mediaDownloadPayload) {
 		"total":    len(refs),
 		"missing":  missing,
 	})
-	_ = s.st.UpdateJobResult(ctx, jobID, string(result))
-	_ = s.st.UpdateJob(ctx, jobID, "done", 100, "", "")
+	// 终态写库同样不能用任务 ctx：恰好在超时边缘完成时它可能已过期，
+	// 成果都落盘了却报不出 done，比直接失败更迷惑。
+	finCtx, finCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer finCancel()
+	_ = s.st.UpdateJobResult(finCtx, jobID, string(result))
+	_ = s.st.UpdateJob(finCtx, jobID, "done", 100, "", "")
 	slog.Info("影音下载完成", "job", jobID, "file", path, "size", st.Size(),
 		"episodes", len(refs), "missing", len(missing))
 }
@@ -563,8 +565,13 @@ func packEntryName(ref media.EpisodeRef, ext string) string {
 	return name
 }
 
-func (s *Server) failMediaDownload(ctx context.Context, jobID int64, msg string) {
+func (s *Server) failMediaDownload(jobID int64, msg string) {
 	slog.Warn("影音下载失败", "job", jobID, "err", msg)
+	// 这里绝不能用任务的 ctx：超时恰恰是最常见的失败原因，走到这里时那个 ctx
+	// 已经死了，拿它写库会静默失败，任务从此永远卡在 running——删除只认终态，
+	// 用户只能重启进程。终态写入必须用独立的新 ctx。
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
 	_ = s.st.UpdateJob(ctx, jobID, "failed", 0, "MEDIA_DL_FAILED", msg)
 }
 

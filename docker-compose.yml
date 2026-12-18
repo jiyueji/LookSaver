@@ -8,8 +8,8 @@
 
 services:
   looksaver:
-    # 这个项目还没往镜像仓库发布，所以默认从本地源码构建。
-    # 哪天推到自己的仓库（如 ghcr.io/你的用户名/looksaver），把 build 三行删掉、改 image 即可。
+    # 默认从本地源码构建；如果直接用 release 镜像，把下面三行 build 删掉，
+    # 并把 image 换成 ghcr.io/jiyueji/looksaver:latest 即可。
     build:
       context: .
       args:

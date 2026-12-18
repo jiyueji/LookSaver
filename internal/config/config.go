@@ -41,6 +41,10 @@ type Config struct {
 	// 默认 false：书源是用户导入的，别人可以往里塞 http://127.0.0.1:8080/admin 这类地址，
 	// 服务端去抓就等于把内网暴露给任何能导入源的人。只有自托管抓自己局域网书源时才该打开。
 	AllowPrivateSources bool
+	// TrustedProxies 是可信反代网段（逗号分隔的 IP / CIDR，如 "172.17.0.0/16,127.0.0.1"）。
+	// 只有直连方落在这些网段里时，登录限流才采信 X-Forwarded-For；默认空 = 只认
+	// RemoteAddr。见 internal/api/limit.go 的 clientIP。
+	TrustedProxies string
 	// DailyExportLimit / DailyTransferLimit 是每账号每天能发起的导出、转存次数上限。
 	// 0 表示不限（单机自用场景没必要设）；开给别人用（多用户/邀请注册）时
 	// 三五个号一起导 10 万章的书，机器和源站都扛不住。
@@ -96,6 +100,7 @@ func Load() (*Config, error) {
 		TGProxy:             os.Getenv("LOOKSAVER_TG_PROXY"),
 		TGInterval:          envDuration("LOOKSAVER_TG_SYNC_INTERVAL", 0),
 		AllowPrivateSources: envBool("LOOKSAVER_ALLOW_PRIVATE_SOURCES", false),
+		TrustedProxies:       env("LOOKSAVER_TRUSTED_PROXIES", ""),
 		DailyExportLimit:    envInt("LOOKSAVER_DAILY_EXPORT_LIMIT", 0),
 		DailyTransferLimit:  envInt("LOOKSAVER_DAILY_TRANSFER_LIMIT", 0),
 		DailyMediaLimit:     envInt("LOOKSAVER_DAILY_MEDIA_LIMIT", 0),

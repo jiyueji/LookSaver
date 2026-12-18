@@ -120,18 +120,18 @@ func (s *Store) UpdateTGChannel(ctx context.Context, id int64, channel, note, ki
 }
 
 func (s *Store) TGChannelByName(ctx context.Context, channel string) (TGChannel, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT `+tgChannelCols+` FROM tg_channels WHERE channel = ?`, channel)
+	row := s.rdb.QueryRowContext(ctx, `SELECT `+tgChannelCols+` FROM tg_channels WHERE channel = ?`, channel)
 	return scanTGChannel(row)
 }
 
 func (s *Store) TGChannelByID(ctx context.Context, id int64) (TGChannel, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT `+tgChannelCols+` FROM tg_channels WHERE id = ?`, id)
+	row := s.rdb.QueryRowContext(ctx, `SELECT `+tgChannelCols+` FROM tg_channels WHERE id = ?`, id)
 	return scanTGChannel(row)
 }
 
 // ListTGChannels 给管理页用：带 disabled 一起列，方便看出哪些被停掉了。
 func (s *Store) ListTGChannels(ctx context.Context) ([]TGChannel, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+tgChannelCols+` FROM tg_channels ORDER BY id ASC`)
+	rows, err := s.rdb.QueryContext(ctx, `SELECT `+tgChannelCols+` FROM tg_channels ORDER BY id ASC`)
 	if err != nil {
 		return nil, err
 	}

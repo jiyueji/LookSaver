@@ -378,12 +378,11 @@ func (s *Server) handleTransferCreate(w http.ResponseWriter, r *http.Request) {
 	in.ToDir = cleanDrivePath(in.ToDir)
 	// 空 = 网盘根目录。以前这里强制塞 LookSaver，用户「选根目录」的意图会被悄悄改掉。
 
-	jobID, err := s.st.CreateJob(r.Context(), store.JobTypeTransfer, claims.UserID, in)
-	if err != nil {
-		writeErr(w, r, http.StatusInternalServerError, "DB_ERROR", "创建任务失败")
+	jobID, ok := s.createJobLimited(w, r, claims.UserID, store.JobTypeTransfer, s.cfg.DailyTransferLimit, "转存", in)
+	if !ok {
 		return
 	}
-	go s.runTransfer(jobID, claims.UserID, in)
+	s.safeGo("transfer", jobID, func() { s.runTransfer(jobID, claims.UserID, in) })
 	writeJSON(w, http.StatusAccepted, map[string]any{"jobId": jobID, "status": "queued"})
 }
 

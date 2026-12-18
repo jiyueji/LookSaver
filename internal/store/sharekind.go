@@ -177,7 +177,7 @@ func (s *Store) reclassifyAuto(ctx context.Context, source string) (int64, error
 	if source == "" {
 		return 0, nil
 	}
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT id, title, COALESCE(note,''), COALESCE(kind,'book')
 		FROM share_links
 		WHERE source = ? OR note LIKE ?`, source, "%@"+source+"%")

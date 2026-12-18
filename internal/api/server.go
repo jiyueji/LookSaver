@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -43,12 +44,20 @@ type Server struct {
 	// 登录/注册限流：这两个接口一次要跑一遍 Argon2id，不设限就是一个现成的 CPU/内存炸弹
 	loginIP   *rateWindow
 	loginUser *rateWindow
+	// trustedProxies 是 LOOKSAVER_TRUSTED_PROXIES 解析出的网段：只有直连方
+	// 落在这些网段里时才采信 X-Forwarded-For（见 limit.go 的 clientIP），
+	// 否则伪造 XFF 就能绕过 IP 维度限流。
+	trustedProxies []*net.IPNet
 	// media 是二期的影视 / 音乐聚合层：搜索、详情、播放代理都走它。
 	media *media.Engine
 	// 书源轮转游标：每次搜索往后挪一批，让长尾源也能被轮到
 	searchRotate atomic.Int64
 	// lib 是三期的库业务层：书 / 影 / 音共用的入库、播放、下载地址解析。
 	lib *library.Service
+	// legadoEngine 是书源引擎。legado.Engine 自称并发安全、整个进程共用一个即可
+	// （见 search.go 的注释）；以前每读一章正文都现造一个，等于每次都重新
+	// TCP+TLS 握手，对 HTTPS 书源延迟直接翻倍，连接池也形同虚设。
+	legadoEngine *legado.Engine
 }
 
 func New(cfg *config.Config, st *store.Store, webFS fs.FS) *Server {
@@ -60,8 +69,9 @@ func New(cfg *config.Config, st *store.Store, webFS fs.FS) *Server {
 		netGuard: guard,
 		tgCache:  newTGCache(),
 		// 同一 IP 每分钟最多 10 次、同一账号每分钟最多 6 次登录尝试
-		loginIP:   newRateWindow(time.Minute, 10),
-		loginUser: newRateWindow(time.Minute, 6),
+		loginIP:        newRateWindow(time.Minute, 10),
+		loginUser:      newRateWindow(time.Minute, 6),
+		trustedProxies: parseTrustedProxies(cfg.TrustedProxies),
 		imgClient: &http.Client{
 			Timeout: 10 * time.Second,
 			// 封面代理有 host 预检，但预检与真正连接之间仍有 DNS rebinding 窗口，
@@ -80,6 +90,7 @@ func New(cfg *config.Config, st *store.Store, webFS fs.FS) *Server {
 	s.media = media.NewEngine(cfg, st, guard)
 	s.lib = library.New(st, s.media)
 	s.scrape = scrape.New(cfg.DBPath)
+	s.legadoEngine = legado.NewEngineWithGuard(guard)
 	// 导出件不能只进不出：一个 400 章的书就是十几 MB，导几本就把盘吃掉。
 	// 后台慢慢清，规则写在 gc.go 里。
 	s.startFileGC()
@@ -90,10 +101,11 @@ func New(cfg *config.Config, st *store.Store, webFS fs.FS) *Server {
 // 但它属于影音层，不该在 main 里重新造一个引擎。
 func (s *Server) Media() *media.Engine { return s.media }
 
-// engine 造一个带 SSRF 守卫的书源引擎。所有抓取都必须经过这里，
-// 不要在图省事的地方直接 legado.NewEngine()——那样守卫就被绕过了。
+// engine 返回带 SSRF 守卫的书源引擎（进程内共用一个，连接池才有效）。
+// 所有抓取都必须经过这里，不要在图省事的地方直接 legado.NewEngine()——
+// 那样守卫就被绕过了。
 func (s *Server) engine() *legado.Engine {
-	return legado.NewEngineWithGuard(s.netGuard)
+	return s.legadoEngine
 }
 
 func (s *Server) Handler() http.Handler {
@@ -110,6 +122,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("DELETE /api/v1/invites/{id}", s.requireAdmin(s.handleInviteDelete))
 	mux.Handle("GET /api/v1/me", s.requireAuth(http.HandlerFunc(s.handleMe)))
 	mux.Handle("GET /api/v1/search", s.requireAuth(http.HandlerFunc(s.handleSearch)))
+	mux.Handle("GET /api/v1/book", s.requireAuth(http.HandlerFunc(s.handleSearchBook)))
 
 	// ---- 二期：影 / 音 ----
 	// 搜索与详情要登录；播放地址用签名自证，<video>/<audio> 才能直接用。
@@ -285,9 +298,9 @@ type authResult struct {
 	ExpiresAt    int64  `json:"expiresAt"`
 	// ImgKey 是给 <img src> 用的看图凭证（7 天），不是 access token。
 	// 前端只把它拼在封面 URL 上，泄漏了也只能取图。
-	ImgKey      string `json:"imgKey,omitempty"`
-	ImgKeyExp   int64  `json:"imgKeyExpiresAt,omitempty"`
-	User        struct {
+	ImgKey    string `json:"imgKey,omitempty"`
+	ImgKeyExp int64  `json:"imgKeyExpiresAt,omitempty"`
+	User      struct {
 		ID       int64  `json:"id"`
 		Username string `json:"username"`
 		Role     string `json:"role"`
@@ -335,7 +348,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 每次登录都要跑一遍 Argon2id，先按 IP 和账号各限一次频，别让人用登录接口当 CPU 炸弹
-	ip := clientIP(r.RemoteAddr, r.Header.Get("X-Forwarded-For"))
+	ip := s.clientIP(r.RemoteAddr, r.Header.Get("X-Forwarded-For"))
 	userKey := strings.ToLower(strings.TrimSpace(in.Username))
 	now := time.Now()
 	if !s.loginIP.allow("ip:"+ip, now) || !s.loginUser.allow("user:"+userKey, now) {
@@ -477,6 +490,10 @@ func (s *Server) requireAdmin(next http.HandlerFunc) http.Handler {
 	}))
 }
 
+// requireAuth 只验签名不回查数据库：停用/降级一个账号后，他手上还没过期的
+// access token 在剩余寿命内（最长 15 分钟）仍然可用——包括 admin 权限。
+// 这是刻意的性能取舍（每个请求都查库太贵），真正的吊销闸门在 refresh 一侧
+// （token_ver 校验），15 分钟后 access 过期就再也续不上。改这里前先想清楚。
 func (s *Server) requireAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw := r.Header.Get("Authorization")

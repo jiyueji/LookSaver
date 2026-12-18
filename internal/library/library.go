@@ -264,6 +264,11 @@ func streamPayload(entryID int64) string {
 // Lyric 给库里的音乐条目取歌词。条目地址就是 music:<songID>，
 // 所以不必再回查作品，直接找源要 LRC。
 func (s *Service) Lyric(ctx context.Context, userID, itemID int64, idx int) (lrc, tlyric string, err error) {
+	// 和 Detail / PlayTarget / EntryRefs 同一口径：先确认这条目属于这个用户。
+	// 以前直接按 itemID 列条目，等于拿着 id 就能枚举别人音仓里的歌词。
+	if _, err := s.st.GetLibraryItem(ctx, userID, itemID); err != nil {
+		return "", "", err
+	}
 	entries, err := s.st.ListEntries(ctx, itemID)
 	if err != nil {
 		return "", "", err

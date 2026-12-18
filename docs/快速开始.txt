@@ -40,7 +40,7 @@ macOS 首次运行被 Gatekeeper 拦截时，在「系统设置 → 隐私与安
 1. 把 docker-compose.yml 和 .env.example 放到一个空目录。
 2. cp .env.example .env（可以不填，密钥会自动生成）。
 3. docker compose up -d
-4. 浏览器打开 http://<这台机器的IP>:8080。
+4. 浏览器打开 http://<这台机器的IP>:8081（compose 默认映射 8081，避免和旧项目 8080 冲突）。
 
 方式 B：本地构建
 docker build -t looksaver:local .

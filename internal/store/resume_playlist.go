@@ -35,7 +35,7 @@ func (s *Store) SetResumeByMedia(ctx context.Context, userID int64, mediaID stri
 	}
 	var id int64
 	var total int
-	err := s.db.QueryRowContext(ctx,
+	err := s.rdb.QueryRowContext(ctx,
 		`SELECT id, total_units FROM library_item WHERE user_id = ? AND source_key = ?`,
 		userID, "media:"+mediaID).Scan(&id, &total)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -89,7 +89,7 @@ func (s *Store) SetResumeByMedia(ctx context.Context, userID int64, mediaID stri
 func (s *Store) ResumeByMedia(ctx context.Context, userID int64, mediaID string) (ResumeMark, int64, error) {
 	var m ResumeMark
 	var id int64
-	err := s.db.QueryRowContext(ctx,
+	err := s.rdb.QueryRowContext(ctx,
 		`SELECT id, last_edition, last_episode, last_seconds FROM library_item
 		 WHERE user_id = ? AND source_key = ?`, userID, "media:"+strings.TrimSpace(mediaID)).
 		Scan(&id, &m.Edition, &m.Episode, &m.Seconds)
@@ -130,7 +130,7 @@ func (s *Store) RenamePlaylist(ctx context.Context, userID, id int64, name strin
 // 这样拖一次不会把别的入口加的歌弄丢。
 func (s *Store) ReorderPlaylist(ctx context.Context, userID, playlistID int64, itemIDs []int64) error {
 	var owner int64
-	if err := s.db.QueryRowContext(ctx, `SELECT user_id FROM playlist WHERE id = ?`, playlistID).Scan(&owner); err != nil {
+	if err := s.rdb.QueryRowContext(ctx, `SELECT user_id FROM playlist WHERE id = ?`, playlistID).Scan(&owner); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -140,7 +140,7 @@ func (s *Store) ReorderPlaylist(ctx context.Context, userID, playlistID int64, i
 		return ErrNotFound
 	}
 
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := s.rdb.QueryContext(ctx,
 		`SELECT item_id FROM playlist_track WHERE playlist_id = ? ORDER BY idx ASC, item_id ASC`, playlistID)
 	if err != nil {
 		return err

@@ -119,7 +119,7 @@ func (s *Store) SearchShares(ctx context.Context, q string, limit, offset int) (
 	}
 	where, args := shareMatchClause(q)
 	args = append(args, limit, offset)
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT id, title, COALESCE(author,''), url, COALESCE(passcode,''), drive_type,
 		       COALESCE(size_text,''), COALESCE(note,''), COALESCE(origin,'manual'), COALESCE(kind,'book'),
 		       COALESCE(source,''), COALESCE(created_at,0)
@@ -168,7 +168,7 @@ func (s *Store) ListShares(ctx context.Context, q string, limit, offset int) ([]
 	}
 	q = strings.TrimSpace(q)
 	if q == "" {
-		rows, err := s.db.QueryContext(ctx, `
+		rows, err := s.rdb.QueryContext(ctx, `
 			SELECT id, title, COALESCE(author,''), url, COALESCE(passcode,''), drive_type,
 			       COALESCE(size_text,''), COALESCE(note,''), COALESCE(origin,'manual'), COALESCE(kind,'book'),
 		       COALESCE(source,''), COALESCE(created_at,0)
@@ -205,7 +205,7 @@ func (s *Store) CountSharesByQuery(ctx context.Context, q string) (int, error) {
 	}
 	where, args := shareMatchClause(q)
 	var n int
-	err := s.db.QueryRowContext(ctx, `
+	err := s.rdb.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM share_links
 		WHERE `+where, args...).Scan(&n)
 	return n, err
@@ -224,7 +224,7 @@ func (s *Store) DeleteShare(ctx context.Context, id int64) error {
 
 // GetShare 取一条，给「编辑」用：PATCH 只传改动的字段，其余从现值兜底。
 func (s *Store) GetShare(ctx context.Context, id int64) (ShareLink, bool, error) {
-	row := s.db.QueryRowContext(ctx, `
+	row := s.rdb.QueryRowContext(ctx, `
 		SELECT id, title, COALESCE(author,''), url, COALESCE(passcode,''), drive_type,
 		       COALESCE(size_text,''), COALESCE(note,''), COALESCE(origin,'manual'), COALESCE(kind,'book'),
 		       COALESCE(source,''), COALESCE(created_at,0)
@@ -285,7 +285,7 @@ func (s *Store) ReclassifySharesBySource(ctx context.Context, source, kind strin
 
 func (s *Store) CountShares(ctx context.Context) (int, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM share_links`).Scan(&n)
+	err := s.rdb.QueryRowContext(ctx, `SELECT COUNT(*) FROM share_links`).Scan(&n)
 	return n, err
 }
 

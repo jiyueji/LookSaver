@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import DirPicker from './DirPicker.vue'
+import { pushDialogEsc } from '../lib/dialogEsc'
 import ShareLinkList from './ShareLinkList.vue'
 import {
   createTransfer,
@@ -50,9 +51,9 @@ let timer: number | undefined
 const panelEl = ref<HTMLElement | null>(null)
 let prevOverflow = ''
 let prevFocus: HTMLElement | null = null
-function onKey(e: KeyboardEvent) {
-  if (e.key === 'Escape') emit('close')
-}
+// Esc 走全局弹窗栈：里面的目录浏览器（DirPicker）开着时，第一次 Esc 只关浏览器，
+// 再按一次才轮到这个转存弹窗——不然勾好的文件清单会被一次 Esc 连锅端
+let popEsc: (() => void) | null = null
 
 const done = computed(() => job.value?.status === 'done')
 
@@ -309,7 +310,7 @@ onMounted(async () => {
   prevFocus = document.activeElement as HTMLElement | null
   prevOverflow = document.body.style.overflow
   document.body.style.overflow = 'hidden'
-  window.addEventListener('keydown', onKey)
+  popEsc = pushDialogEsc(() => emit('close'))
   panelEl.value?.focus()
   await loadDrives()
   // 链接是随结果带过来的，进来直接把里面有什么列出来，用户只需要勾
@@ -317,7 +318,8 @@ onMounted(async () => {
 })
 onBeforeUnmount(() => {
   stopPolling()
-  window.removeEventListener('keydown', onKey)
+  popEsc?.()
+  popEsc = null
   document.body.style.overflow = prevOverflow
   prevFocus?.focus?.()
 })

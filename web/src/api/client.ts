@@ -20,6 +20,17 @@ const REFRESH_KEY = 'looksaver.refresh'
 const USER_KEY = 'looksaver.user'
 const IMG_KEY = 'looksaver.imgkey'
 
+// 多标签同步：A 标签登出（或被 401 踢出）后，B 标签不会立刻知道，会继续拿
+// 旧 token 打接口、吃一串 401 红字才被踢回登录页。storage 事件是跨标签的
+// 标准通知渠道（本标签自己写的不会触发，只广播给别的标签）。
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (e) => {
+    if (e.key === TOKEN_KEY && e.newValue === null) {
+      window.dispatchEvent(new CustomEvent('looksaver:unauthorized'))
+    }
+  })
+}
+
 // 看图凭证：只够取封面，泄漏了也调不了任何业务接口。
 // 7 天有效，登录/续期/进页面时都会顺带刷新。
 export function getImgKey(): string {
@@ -114,6 +125,14 @@ async function authedFetch(path: string, init: RequestInit = {}, retried = false
   if (token && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${token}`)
   const res = await fetch(path, { ...init, headers })
   if (res.status === 401 && !retried && (await tryRefresh())) return authedFetch(path, init, true)
+  // 续期也失败（被停用 / refresh 过期）：跟 request() 同一套收尾。以前这里只把
+  // 401 原样丢回去，搜索页就只会反复弹「搜索失败（401）」，要等别的普通请求
+  // 触发登出分支才被踢回登录页。
+  if (res.status === 401) {
+    clearAuth()
+    toastError('登录已过期，请重新登录')
+    window.dispatchEvent(new CustomEvent('looksaver:unauthorized'))
+  }
   return res
 }
 
@@ -319,6 +338,11 @@ export interface SearchBook {
   offers?: { driveType: string; url: string; passcode?: string; source?: string }[]
 }
 
+/** 详情页深链回查：服务端缓存了最近搜过的书，换设备/清 localStorage 也能打开。 */
+export function fetchSearchBook(key: string) {
+  return request<SearchBook>(`/api/v1/book?key=${encodeURIComponent(key)}`)
+}
+
 export interface SearchEvent {
   query: string
   stage?: string
@@ -327,7 +351,7 @@ export interface SearchEvent {
   elapsedMs?: number
   message?: string
   sources?: number
-  /** 库里可用的源总数：配合 sources 显示「这轮查了 24 / 共 2265 条」 */
+  /** 库里可用的源总数：配合 sources 显示「这轮查了 16 / 共 2265 条」 */
   sourcesTotal?: number
   /** 这轮是否开了深度搜索 */
   deep?: boolean

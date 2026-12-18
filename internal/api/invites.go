@@ -60,7 +60,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 注册也要哈希一次密码，跟登录共用同一个 IP 限流窗口
-	ip := clientIP(r.RemoteAddr, r.Header.Get("X-Forwarded-For"))
+	ip := s.clientIP(r.RemoteAddr, r.Header.Get("X-Forwarded-For"))
 	if !s.loginIP.allow("reg:"+ip, time.Now()) {
 		writeErr(w, r, http.StatusTooManyRequests, "TOO_MANY_ATTEMPTS", "注册尝试太频繁，等一分钟再试")
 		return
